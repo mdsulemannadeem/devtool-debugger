@@ -1,0 +1,14 @@
+{
+  "name": "@debugger/capture-svc",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "node src/server.js",
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "amqplib": "^2.0.1",
+    "socket.io": "^4.8.3",
+    "ws": "^8.18.0"
+  }
+}

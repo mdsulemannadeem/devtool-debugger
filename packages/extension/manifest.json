@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "DevTools Debugger",
+  "version": "1.0.0",
+  "description": "AI-powered debugging assistant",
+
+  "minimum_chrome_version": "116",
+
+  "permissions": [
+    "debugger",
+    "storage",
+    "activeTab"
+  ],
+
+  "host_permissions": [
+    "http://localhost:8082/*",
+    "http://localhost:8083/*"
+  ],
+
+  "background": {
+  "service_worker": "background.js",
+  "type": "module"
+},
+
+  "devtools_page": "devtools.html",
+
+  "action": {
+    "default_title": "Start Debugging"
+  }
+}

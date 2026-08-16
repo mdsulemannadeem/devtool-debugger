@@ -1,0 +1,21 @@
+{
+   "name": "@debugger/gateway",
+   "version": "1.0.0",
+   "private": true,
+   "scripts": {
+      "dev": "node src/server.js",
+      "start": "node src/server.js"
+   },
+   "dependencies": {
+         "amqplib": "^0.10.4",
+    "socket.io": "^4.7.5",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.0"
+  },
+   "keywords": [],
+   "author": "",
+   "license": "ISC",
+   "type": "module"
+}
