@@ -67,6 +67,39 @@ export function createSocketServer(httpServer) {
                 }
             );
 
+            socket.on(
+                "EXPLAIN_FAILED_REQUEST",
+                (data) => {
+
+                    console.log(
+                        "[gateway] Failed request analysis:",
+                        data.errorId
+                    );
+
+                    socket.emit(
+                        "AI_EXPLANATION_START",
+                        {
+                            errorId:
+                                data.errorId
+                        }
+                    );
+
+                    publishAIRequest({
+                        type:
+                            "EXPLAIN_FAILED_REQUEST",
+
+                        errorId:
+                            data.errorId,
+
+                        failedRequest:
+                            data.failedRequest,
+
+                        requestedAt:
+                            Date.now()
+                    });
+                }
+            );
+
             // ----------------------------
             // Disconnect
             // ----------------------------

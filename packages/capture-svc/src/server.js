@@ -101,6 +101,33 @@ io.on("connection", (socket) => {
         );
     });
 
+    socket.on(
+    "FAILED_REQUEST",
+    (data) => {
+
+        console.log(
+            "Failed request:",
+            data.status,
+            data.url
+        );
+
+
+        publishErrorEvent({
+
+            eventType:
+                "FAILED_REQUEST",
+
+            correlationId:
+                data.requestId,
+
+            timestamp:
+                Date.now(),
+
+            data
+        });
+    }
+);
+
 
     socket.on("disconnect", (reason) => {
 

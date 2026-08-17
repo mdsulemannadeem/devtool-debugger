@@ -10,76 +10,84 @@ const ai = new GoogleGenAI({
     apiKey: GEMINI_API_KEY
 });
 
-async function explainErrorStream(
-    errorEvent,
-    onChunk
-) {
+function normalizeChunkText(chunk) {
+    if (!chunk) {
+        return "";
+    }
 
-    const errorData =
-        errorEvent.error ||
-        errorEvent.data ||
-        errorEvent;
+    return chunk.text || "";
+}
 
-    const systemPrompt = `
-You are an AI debugging assistant
-inside a Chrome DevTools debugging tool.
-
-Analyze the JavaScript error using ONLY
-the debugging context provided.
-
-Return exactly these sections:
-
-1. What happened
-2. Likely cause
-3. How to fix it
-4. What to check next
-
-Do not invent information that is not
-present in the debugging context.
-
-Keep the explanation practical and concise.
-`;
-
-    const userPrompt = `
-Here is the captured debugging error:
-
-${JSON.stringify(
-    errorData,
-    null,
-    2
-)}
-
-Explain this error for a developer.
-`;
-
-    const stream =
-        await ai.models.generateContentStream({
-
-            model:
-                process.env.GEMINI_MODEL ||
-                "gemini-3.6-flash",
-
-            contents:
-                `${systemPrompt}\n\n${userPrompt}`,
-
-            config: {
-                maxOutputTokens: 1000
-            }
-        });
-
-    for await (
-        const chunk of stream
-    ) {
-
-        const text =
-            chunk.text || "";
-
-        if (text) {
-            await onChunk(text);
+async function streamPrompt(prompt, onChunk) {
+    const stream = await ai.models.generateContentStream({
+        model: "gemini-3.6-flash",
+        contents: prompt,
+        config: {
+            maxOutputTokens: 1200
         }
+    });
+
+    for await (const chunk of stream) {
+        const text = normalizeChunkText(chunk);
+
+        if (!text) {
+            continue;
+        }
+
+        await onChunk(text);
     }
 }
 
+async function explainErrorStream(request, onChunk) {
+    const prompt = `
+You are an AI debugging assistant inside a Chrome DevTools debugging tool.
+
+Analyze this runtime or console error event.
+
+Return exactly these sections:
+1. What happened
+2. Likely cause
+3. Suggested fix
+4. What to check next
+
+Use ONLY the provided debugging data.
+Do not invent missing code paths, APIs, or infrastructure.
+
+Error event:
+${JSON.stringify(request.error || request, null, 2)}
+`;
+
+    await streamPrompt(prompt, onChunk);
+}
+
+async function explainFailedRequestStream(failedRequest, onChunk) {
+    const prompt = `
+You are an AI debugging assistant inside a Chrome DevTools debugging tool.
+
+Analyze this failed HTTP request.
+
+Return exactly these sections:
+1. What happened
+2. Likely cause
+3. Suggested fix
+4. What to check next
+
+Use ONLY the provided debugging data.
+Do not invent:
+- headers
+- response body
+- server behavior
+- code
+- database details
+
+Failed request:
+${JSON.stringify(failedRequest, null, 2)}
+`;
+
+    await streamPrompt(prompt, onChunk);
+}
+
 module.exports = {
-    explainErrorStream
+    explainErrorStream,
+    explainFailedRequestStream
 };

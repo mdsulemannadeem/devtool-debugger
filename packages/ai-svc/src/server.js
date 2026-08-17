@@ -9,11 +9,13 @@ const {
 const {
     connectProducer,
     publishAIStreamChunk,
-    publishAIExplanationDone
+    publishAIExplanationDone,
+    publishAIResult
 } = require("./mq/producer");
 
 const {
-    explainErrorStream
+    explainErrorStream,
+    explainFailedRequestStream
 } = require("./ai/error-explainer");
 
 async function start() {
@@ -43,35 +45,86 @@ async function start() {
         async (request) => {
 
             console.log(
-                "[ai-svc] Explain request:",
+                "[ai-svc] AI request received:",
+                request.type,
                 request.errorId
             );
 
-            await explainErrorStream(
-                request,
+            try {
 
-                async (chunk) => {
+                if (
+                    request.type === "EXPLAIN_FAILED_REQUEST"
+                ) {
 
-                    console.log(
-                        "[ai-svc] Chunk:",
-                        chunk
+                    await explainFailedRequestStream(
+                        request.failedRequest,
+
+                        async (chunk) => {
+
+                            console.log(
+                                "[ai-svc] Failed request chunk:",
+                                chunk
+                            );
+
+                            publishAIStreamChunk(
+                                request.errorId,
+                                chunk
+                            );
+                        }
                     );
 
-                    publishAIStreamChunk(
-                        request.errorId,
-                        chunk
+                } else {
+
+                    await explainErrorStream(
+                        request,
+
+                        async (chunk) => {
+
+                            console.log(
+                                "[ai-svc] Chunk:",
+                                chunk
+                            );
+
+                            publishAIStreamChunk(
+                                request.errorId,
+                                chunk
+                            );
+                        }
                     );
                 }
-            );
 
-            publishAIExplanationDone(
-                request.errorId
-            );
+                publishAIExplanationDone(
+                    request.errorId
+                );
 
-            console.log(
-                "[ai-svc] Explanation completed:",
-                request.errorId
-            );
+                console.log(
+                    "[ai-svc] Explanation completed:",
+                    request.errorId
+                );
+
+            } catch (error) {
+
+                console.error(
+                    "[ai-svc] Failed request analysis error:",
+                    error.message
+                );
+
+                publishAIResult({
+                    eventType:
+                        "AI_EXPLANATION_ERROR",
+
+                    errorId:
+                        request.errorId,
+
+                    error:
+                        error.message,
+
+                    timestamp:
+                        Date.now()
+                });
+
+                throw error;
+            }
         }
     );
 

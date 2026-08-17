@@ -56,7 +56,8 @@ export function broadcastEvent(
     // ------------------------------------
 
     if (
-        eventType === "ERROR_EVENT"
+        eventType === "ERROR_EVENT" ||
+        eventType === "FAILED_REQUEST"
     ) {
 
         const payload = {
@@ -74,7 +75,8 @@ export function broadcastEvent(
 
 
         log(
-            "Broadcasting ERROR_EVENT"
+            "Broadcasting ERROR_EVENT:",
+            eventType
         );
 
 

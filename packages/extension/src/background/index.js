@@ -1,6 +1,7 @@
 import { io } from "socket.io-client";
 
 console.log("DevTools Debugger started");
+const requestStore = new Map();
 
 let attachedTabId = null;
 let socket = null;
@@ -270,7 +271,7 @@ chrome.action.onClicked.addListener(
 // ------------------------------------
 
 chrome.debugger.onEvent.addListener(
-    (source, method, params) => {
+    async (source, method, params) => {
 
         if (
             source.tabId !== attachedTabId
@@ -282,67 +283,186 @@ chrome.debugger.onEvent.addListener(
         // NETWORK REQUEST
         // ====================================
 
-        if (
-            method === "Network.requestWillBeSent"
-        ) {
+     if (
+    method === "Network.requestWillBeSent"
+) {
 
-            const request = {
+    requestStore.set(
+        params.requestId,
+        {
+            method:
+                params.request.method,
 
-                type: "NETWORK_REQUEST",
+            url:
+                params.request.url,
 
-                tabId: source.tabId,
-
-                requestId: params.requestId,
-
-                url: params.request.url,
-
-                method: params.request.method,
-
-                timestamp: params.timestamp
-            };
-
-            console.log(
-                "REQUEST:",
-                request.url
-            );
-
-            sendToCaptureService(request);
+            headers:
+                params.request.headers
         }
+    );
+
+
+    sendToCaptureService({
+
+        type:
+            "NETWORK_REQUEST",
+
+        tabId:
+            source.tabId,
+
+        requestId:
+            params.requestId,
+
+        url:
+            params.request.url,
+
+        method:
+            params.request.method,
+
+        timestamp:
+            params.timestamp
+    });
+}
 
         // ====================================
         // NETWORK RESPONSE
         // ====================================
 
-        if (
-            method === "Network.responseReceived"
-        ) {
+    if (method === "Network.responseReceived") {
 
-            const response = {
+    const response = params.response;
+        const originalRequest =
+                requestStore.get(
+                        params.requestId
+                );
 
-                type: "NETWORK_RESPONSE",
+    const responseData = {
+        type: "NETWORK_RESPONSE",
 
-                tabId: source.tabId,
+        tabId: source.tabId,
 
-                requestId: params.requestId,
+        requestId: params.requestId,
 
-                url: params.response.url,
+        url: response.url,
 
-                status: params.response.status,
+        method:
+            originalRequest?.method ||
+            "UNKNOWN",
 
-                mimeType: params.response.mimeType,
+        status: response.status,
 
-                timestamp: params.timestamp
-            };
+        statusText: response.statusText,
 
-            console.log(
-                "RESPONSE:",
-                response.status,
-                response.url
+        mimeType: response.mimeType,
+
+        headers: response.headers,
+
+        timestamp: params.timestamp
+    };
+
+
+    console.log(
+        "RESPONSE:",
+        response.status,
+        response.url
+    );
+
+
+    sendToCaptureService(
+        responseData
+    );
+
+
+    // --------------------------------
+    // Failed HTTP request
+    // --------------------------------
+
+    if (
+        response.status >= 400 &&
+        response.status < 600
+    ) {
+
+        console.log(
+            "FAILED REQUEST:",
+            response.status,
+            response.url
+        );
+
+
+        let responseBody = null;
+
+
+        try {
+
+            const result =
+                await chrome.debugger.sendCommand(
+                    {
+                        tabId: source.tabId
+                    },
+                    "Network.getResponseBody",
+                    {
+                        requestId:
+                            params.requestId
+                    }
+                );
+
+
+            responseBody =
+                result.body;
+
+        } catch (error) {
+
+            console.warn(
+                "Could not get response body:",
+                error.message
             );
-
-            sendToCaptureService(response);
         }
 
+
+        sendToCaptureService({
+
+            type:
+                "FAILED_REQUEST",
+
+            tabId:
+                source.tabId,
+
+            requestId:
+                params.requestId,
+
+            url:
+                response.url,
+
+            method:
+                originalRequest?.method ||
+                "UNKNOWN",
+
+            status:
+                response.status,
+
+            statusText:
+                response.statusText,
+
+            mimeType:
+                response.mimeType,
+
+            requestHeaders:
+                originalRequest?.headers || {},
+
+            responseHeaders:
+                response.headers || {},
+
+            responseBody,
+
+            timestamp:
+                params.timestamp
+        });
+    }
+
+    requestStore.delete(
+        params.requestId
+    );
+}
         // ====================================
         // CONSOLE / LOG ERRORS
         // ====================================
@@ -441,6 +561,64 @@ chrome.debugger.onEvent.addListener(
 
             sendToCaptureService(errorEvent);
         }
+
+        if (
+    method === "Network.loadingFailed"
+) {
+
+    console.log(
+        "NETWORK LOAD FAILED:",
+        params.errorText,
+        params.requestId
+    );
+
+
+    const originalRequest =
+        requestStore.get(
+            params.requestId
+        );
+
+
+    sendToCaptureService({
+
+        type:
+            "FAILED_REQUEST",
+
+        tabId:
+            source.tabId,
+
+        requestId:
+            params.requestId,
+
+        url:
+            originalRequest?.url ||
+            "",
+
+        method:
+            originalRequest?.method ||
+            "UNKNOWN",
+
+        status:
+            null,
+
+        errorText:
+            params.errorText,
+
+        canceled:
+            params.canceled || false,
+
+        blockedReason:
+            params.blockedReason || null,
+
+        timestamp:
+            params.timestamp
+    });
+
+
+    requestStore.delete(
+        params.requestId
+    );
+}
     }
 );
 
