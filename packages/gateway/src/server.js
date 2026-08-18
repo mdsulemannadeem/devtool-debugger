@@ -47,21 +47,22 @@ async function start() {
         // Network events consumer
         // --------------------------------
 
-        await startConsumer(
-            "network-events",
-            (data) => {
+     await startConsumer(
+    "perf-events",
+    (data) => {
 
-                console.log(
-                    "[gateway] Network event received:",
-                    data.eventType
-                );
-
-                broadcastEvent(
-                    io,
-                    data
-                );
-            }
+        console.log(
+            "[gateway] Performance event received:",
+            data.eventType
         );
+
+
+        io.emit(
+            "PERFORMANCE_EVENT",
+            data
+        );
+    }
+);
 
 
         // --------------------------------

@@ -5,509 +5,329 @@ import RequestTable from "./components/RequestTable";
 import ErrorExplanation from "./components/ErrorExplanation";
 import SuggestedFixCard from "./components/SuggestedFixCard";
 
-
 function App() {
+  // --------------------------------
+  // Socket
+  // --------------------------------
+
+  const socketRef = useRef(null);
+
+  // --------------------------------
+  // State
+  // --------------------------------
+
+  const [connected, setConnected] = useState(false);
+
+  const [events, setEvents] = useState([]);
+
+  const [explanations, setExplanations] = useState({});
+
+  const [explaining, setExplaining] = useState({});
+
+  const [
+    performance,
+    setPerformance
+] = useState({
+    lcp: null,
+    inp: null,
+    cls: null
+});
+
+  // ====================================
+  // Socket.IO connection
+  // ====================================
+
+  useEffect(() => {
+    console.log("Connecting to gateway...");
+
+    const socket = io("http://localhost:8083", {
+      transports: ["websocket"],
+    });
+
+    socketRef.current = socket;
 
     // --------------------------------
-    // Socket
+    // Connected
     // --------------------------------
 
-    const socketRef = useRef(null);
+    socket.on("connect", () => {
+      console.log("Connected to gateway:", socket.id);
 
+      setConnected(true);
+    });
 
     // --------------------------------
-    // State
+    // ALL SOCKET EVENTS
     // --------------------------------
 
-    const [connected, setConnected] =
-        useState(false);
+    socket.onAny((eventName, data) => {
+      console.log("🔥 SOCKET EVENT:", eventName, data);
+    });
 
-    const [events, setEvents] =
-        useState([]);
+    // --------------------------------
+    // Connection error
+    // --------------------------------
 
-    const [explanations, setExplanations] =
-        useState({});
+    socket.on("connect_error", (error) => {
+      console.error("❌ Gateway connection error:", error.message);
 
-    const [explaining, setExplaining] =
-        useState({});
+      setConnected(false);
+    });
 
+    // --------------------------------
+    // Disconnected
+    // --------------------------------
+
+    socket.on("disconnect", (reason) => {
+      console.log("Disconnected from gateway:", reason);
+
+      setConnected(false);
+    });
 
     // ====================================
-    // Socket.IO connection
+    // NETWORK / ERROR EVENTS
     // ====================================
 
-    useEffect(() => {
+    const handleIncomingEvent = (data) => {
+      console.log("📡 Event received:", data);
 
-        console.log(
-            "Connecting to gateway..."
-        );
+      setEvents((previousEvents) => [data, ...previousEvents]);
+    };
 
+    socket.on("NETWORK_EVENT", handleIncomingEvent);
 
-        const socket =
-            io("http://localhost:8083", {
-                transports: ["websocket"]
-            });
-
-
-        socketRef.current = socket;
-
-
-        // --------------------------------
-        // Connected
-        // --------------------------------
-
-        socket.on("connect", () => {
-
-            console.log(
-                "Connected to gateway:",
-                socket.id
-            );
-
-            setConnected(true);
-        });
-
-
-        // --------------------------------
-        // ALL SOCKET EVENTS
-        // --------------------------------
-
-        socket.onAny(
-            (eventName, data) => {
-
-                console.log(
-                    "🔥 SOCKET EVENT:",
-                    eventName,
-                    data
-                );
-
-            }
-        );
-
-
-        // --------------------------------
-        // Connection error
-        // --------------------------------
-
-        socket.on(
-            "connect_error",
-            (error) => {
-
-                console.error(
-                    "❌ Gateway connection error:",
-                    error.message
-                );
-
-                setConnected(false);
-            }
-        );
-
-
-        // --------------------------------
-        // Disconnected
-        // --------------------------------
-
-        socket.on(
-            "disconnect",
-            (reason) => {
-
-                console.log(
-                    "Disconnected from gateway:",
-                    reason
-                );
-
-                setConnected(false);
-            }
-        );
-
-
-        // ====================================
-        // NETWORK / ERROR EVENTS
-        // ====================================
-
-        const handleIncomingEvent =
-            (data) => {
-
-                console.log(
-                    "📡 Event received:",
-                    data
-                );
-
-
-                setEvents(
-                    (previousEvents) => [
-                        data,
-                        ...previousEvents
-                    ]
-                );
-            };
-
-
-        socket.on(
-            "NETWORK_EVENT",
-            handleIncomingEvent
-        );
-
-
-        socket.on(
-            "ERROR_EVENT",
-            handleIncomingEvent
-        );
-
-
-        // ====================================
-        // AI EXPLANATION START
-        // ====================================
-
-        socket.on(
-            "AI_EXPLANATION_START",
-            (data) => {
-
-                console.log(
-                    "🤖 AI explanation started:",
-                    data
-                );
-
-
-                setExplanations(
-                    (previous) => ({
-                        ...previous,
-
-                        [data.errorId]: ""
-                    })
-                );
-
-
-                setExplaining(
-                    (previous) => ({
-                        ...previous,
-
-                        [data.errorId]: true
-                    })
-                );
-            }
-        );
-
-
-        // ====================================
-        // AI STREAMING CHUNK
-        // ====================================
-
-        socket.on(
-            "AI_EXPLANATION_CHUNK",
-            (data) => {
-
-                console.log(
-                    "🤖 AI chunk:",
-                    data.chunk
-                );
-
-
-                setExplanations(
-                    (previous) => ({
-
-                        ...previous,
-
-                        [data.errorId]:
-                            (
-                                previous[data.errorId] ||
-                                ""
-                            ) +
-                            data.chunk
-                    })
-                );
-            }
-        );
-
-
-        // ====================================
-        // AI DONE
-        // ====================================
-
-        socket.on(
-            "AI_EXPLANATION_DONE",
-            (data) => {
-
-                console.log(
-                    "🤖 AI explanation completed:",
-                    data
-                );
-
-
-                setExplaining(
-                    (previous) => ({
-                        ...previous,
-
-                        [data.errorId]: false
-                    })
-                );
-            }
-        );
-
-
-        // ====================================
-        // AI ERROR
-        // ====================================
-
-        socket.on(
-            "AI_EXPLANATION_ERROR",
-            (data) => {
-
-                console.error(
-                    "❌ AI explanation failed:",
-                    data
-                );
-
-
-                setExplaining(
-                    (previous) => ({
-                        ...previous,
-
-                        [data.errorId]: false
-                    })
-                );
-            }
-        );
-
-
-        // ====================================
-        // Cleanup
-        // ====================================
-
-        return () => {
-
-            console.log(
-                "Cleaning up gateway socket"
-            );
-
-
-            socket.disconnect();
-
-            socketRef.current = null;
-        };
-
-    }, []);
-
+    socket.on("ERROR_EVENT", handleIncomingEvent);
 
     // ====================================
-    // Explain Error
+    // AI EXPLANATION START
     // ====================================
 
-    function explainError(event) {
+    socket.on("AI_EXPLANATION_START", (data) => {
+      console.log("🤖 AI explanation started:", data);
 
-        console.log(
-            "🔥 EXPLAIN BUTTON CLICKED"
-        );
+      setExplanations((previous) => ({
+        ...previous,
 
+        [data.errorId]: "",
+      }));
 
-        const socket =
-            socketRef.current;
+      setExplaining((previous) => ({
+        ...previous,
 
+        [data.errorId]: true,
+      }));
+    });
 
-        // --------------------------------
-        // Socket check
-        // --------------------------------
+    // ====================================
+    // AI STREAMING CHUNK
+    // ====================================
 
-        if (!socket) {
+    socket.on("AI_EXPLANATION_CHUNK", (data) => {
+      console.log("🤖 AI chunk:", data.chunk);
 
-            console.error(
-                "❌ Socket is not available"
-            );
+      setExplanations((previous) => ({
+        ...previous,
 
-            return;
-        }
+        [data.errorId]: (previous[data.errorId] || "") + data.chunk,
+      }));
+    });
 
+    // ====================================
+    // AI DONE
+    // ====================================
 
-        if (!socket.connected) {
+    socket.on("AI_EXPLANATION_DONE", (data) => {
+      console.log("🤖 AI explanation completed:", data);
 
-            console.error(
-                "❌ Socket is not connected"
-            );
+      setExplaining((previous) => ({
+        ...previous,
 
-            return;
-        }
+        [data.errorId]: false,
+      }));
+    });
 
+    // ====================================
+    // AI ERROR
+    // ====================================
 
-        console.log(
-            "🔥 SOCKET:",
-            socket.id
-        );
+    socket.on("AI_EXPLANATION_ERROR", (data) => {
+      console.error("❌ AI explanation failed:", data);
 
+      setExplaining((previous) => ({
+        ...previous,
 
-        // --------------------------------
-        // Error ID
-        // --------------------------------
+        [data.errorId]: false,
+      }));
+    });
 
-        const errorId =
-            event.correlationId ||
-            event.data?.groupKey;
+    // ====================================
+    // Perfomance Event
+    // ====================================
+    socket.on("PERFORMANCE_EVENT", (data) => {
+      console.log("Performance event:", data);
 
+      setPerformance(data.data?.metrics || {});
+    });
 
-        console.log(
-            "🔥 ERROR ID:",
-            errorId
-        );
+    // ====================================
+    // Cleanup
+    // ====================================
 
+    return () => {
+      console.log("Cleaning up gateway socket");
 
-        if (!errorId) {
+      socket.disconnect();
 
-            console.error(
-                "❌ No error ID found:",
-                event
-            );
+      socketRef.current = null;
+    };
+  }, []);
 
-            return;
-        }
+  // ====================================
+  // Explain Error
+  // ====================================
 
+  function explainError(event) {
+    console.log("🔥 EXPLAIN BUTTON CLICKED");
 
-        // --------------------------------
-        // Prevent duplicate request
-        // --------------------------------
+    const socket = socketRef.current;
 
-        if (explaining[errorId]) {
+    // --------------------------------
+    // Socket check
+    // --------------------------------
 
-            console.log(
-                "Already explaining:",
-                errorId
-            );
+    if (!socket) {
+      console.error("❌ Socket is not available");
 
-            return;
-        }
-
-
-        // --------------------------------
-        // UI state
-        // --------------------------------
-
-        setExplaining(
-            (previous) => ({
-                ...previous,
-
-                [errorId]: true
-            })
-        );
-
-
-        setExplanations(
-            (previous) => ({
-                ...previous,
-
-                [errorId]: ""
-            })
-        );
-
-
-        // --------------------------------
-        // Send to Gateway
-        // --------------------------------
-
-        console.log(
-            "📤 Sending EXPLAIN_ERROR:",
-            {
-                errorId,
-                error: event.data || event
-            }
-        );
-
-
-        socket.emit(
-            "EXPLAIN_ERROR",
-            {
-                errorId,
-
-                error:
-                    event.data ||
-                    event
-            }
-        );
-
-
-        console.log(
-            "🔥 EXPLAIN_ERROR SENT"
-        );
+      return;
     }
 
-    function explainFailedRequest(event) {
+    if (!socket.connected) {
+      console.error("❌ Socket is not connected");
 
-        const socket =
-            socketRef.current;
-
-        if (!socket || !socket.connected) {
-
-            console.error(
-                "❌ Socket is not connected"
-            );
-
-            return;
-        }
-
-        const errorId =
-            event.correlationId;
-
-        if (!errorId) {
-
-            console.error(
-                "❌ No failed request ID found:",
-                event
-            );
-
-            return;
-        }
-
-        if (explaining[errorId]) {
-            return;
-        }
-
-        setExplaining(
-            (previous) => ({
-                ...previous,
-                [errorId]: true
-            })
-        );
-
-        setExplanations(
-            (previous) => ({
-                ...previous,
-                [errorId]: ""
-            })
-        );
-
-        socket.emit(
-            "EXPLAIN_FAILED_REQUEST",
-            {
-                errorId,
-                failedRequest:
-                    event.data || {
-                        url: event.url,
-                        method: event.method,
-                        status: event.status,
-                        statusText: event.statusText,
-                        requestHeaders: event.requestHeaders,
-                        responseHeaders: event.responseHeaders,
-                        responseBody: event.responseBody,
-                        errorText: event.errorText,
-                        blockedReason: event.blockedReason,
-                        canceled: event.canceled,
-                        timestamp: event.timestamp
-                    }
-            }
-        );
+      return;
     }
 
+    console.log("🔥 SOCKET:", socket.id);
 
-    // ====================================
-    // UI
-    // ====================================
+    // --------------------------------
+    // Error ID
+    // --------------------------------
 
-    return (
+    const errorId = event.correlationId || event.data?.groupKey;
 
-        <div className="h-screen bg-slate-950 text-white">
+    console.log("🔥 ERROR ID:", errorId);
 
-            {/* ================================= */}
-            {/* HEADER */}
-            {/* ================================= */}
+    if (!errorId) {
+      console.error("❌ No error ID found:", event);
 
-            <div
-                className="
+      return;
+    }
+
+    // --------------------------------
+    // Prevent duplicate request
+    // --------------------------------
+
+    if (explaining[errorId]) {
+      console.log("Already explaining:", errorId);
+
+      return;
+    }
+
+    // --------------------------------
+    // UI state
+    // --------------------------------
+
+    setExplaining((previous) => ({
+      ...previous,
+
+      [errorId]: true,
+    }));
+
+    setExplanations((previous) => ({
+      ...previous,
+
+      [errorId]: "",
+    }));
+
+    // --------------------------------
+    // Send to Gateway
+    // --------------------------------
+
+    console.log("📤 Sending EXPLAIN_ERROR:", {
+      errorId,
+      error: event.data || event,
+    });
+
+    socket.emit("EXPLAIN_ERROR", {
+      errorId,
+
+      error: event.data || event,
+    });
+
+    console.log("🔥 EXPLAIN_ERROR SENT");
+  }
+
+  function explainFailedRequest(event) {
+    const socket = socketRef.current;
+
+    if (!socket || !socket.connected) {
+      console.error("❌ Socket is not connected");
+
+      return;
+    }
+
+    const errorId = event.correlationId;
+
+    if (!errorId) {
+      console.error("❌ No failed request ID found:", event);
+
+      return;
+    }
+
+    if (explaining[errorId]) {
+      return;
+    }
+
+    setExplaining((previous) => ({
+      ...previous,
+      [errorId]: true,
+    }));
+
+    setExplanations((previous) => ({
+      ...previous,
+      [errorId]: "",
+    }));
+
+    socket.emit("EXPLAIN_FAILED_REQUEST", {
+      errorId,
+      failedRequest: event.data || {
+        url: event.url,
+        method: event.method,
+        status: event.status,
+        statusText: event.statusText,
+        requestHeaders: event.requestHeaders,
+        responseHeaders: event.responseHeaders,
+        responseBody: event.responseBody,
+        errorText: event.errorText,
+        blockedReason: event.blockedReason,
+        canceled: event.canceled,
+        timestamp: event.timestamp,
+      },
+    });
+  }
+
+  // ====================================
+  // UI
+  // ====================================
+
+  return (
+    <div className="h-screen bg-slate-950 text-white">
+      {/* ================================= */}
+      {/* HEADER */}
+      {/* ================================= */}
+
+      <div
+        className="
                     flex
                     items-center
                     justify-between
@@ -516,238 +336,162 @@ function App() {
                     border-b
                     border-slate-700
                 "
-            >
+      >
+        <h1 className="text-xl font-bold">DevTools Debugger</h1>
 
-                <h1 className="text-xl font-bold">
+        {connected ? (
+          <span className="text-sm text-green-400">● Connected</span>
+        ) : (
+          <span className="text-sm text-red-400">● Disconnected</span>
+        )}
+      </div>
 
-                    DevTools Debugger
+      {/* ================================= */}
+      {/* CONTENT */}
+      {/* ================================= */}
 
-                </h1>
-
-
-                {connected ? (
-
-                    <span className="text-sm text-green-400">
-
-                        ● Connected
-
-                    </span>
-
-                ) : (
-
-                    <span className="text-sm text-red-400">
-
-                        ● Disconnected
-
-                    </span>
-
-                )}
-
-            </div>
-
-
-            {/* ================================= */}
-            {/* CONTENT */}
-            {/* ================================= */}
-
-            <div
-                className="
+      <div
+        className="
                     h-[calc(100vh-60px)]
                     overflow-auto
                     p-4
                 "
-            >
+      >
+        {/* ================================= */}
+        {/* EMPTY STATE */}
+        {/* ================================= */}
 
-                {/* ================================= */}
-                {/* EMPTY STATE */}
-                {/* ================================= */}
-
-                {events.length === 0 ? (
-
-                    <div
-                        className="
+        {events.length === 0 ? (
+          <div
+            className="
                             flex
                             h-full
                             items-center
                             justify-center
                             text-slate-400
                         "
-                    >
+          >
+            <div className="text-center">
+              <div className="text-4xl">📡</div>
 
-                        <div className="text-center">
-
-                            <div className="text-4xl">
-                                📡
-                            </div>
-
-                            <h2
-                                className="
+              <h2
+                className="
                                     mt-4
                                     text-lg
                                     font-semibold
                                     text-white
                                 "
-                            >
-                                No network or error events yet
-                            </h2>
+              >
+                No network or error events yet
+              </h2>
 
-                            <p
-                                className="
+              <p
+                className="
                                     mt-2
                                     text-sm
                                     text-slate-500
                                 "
-                            >
-                                Start debugging a webpage
-                                to capture events.
-                            </p>
+              >
+                Start debugging a webpage to capture events.
+              </p>
+            </div>
+          </div>
+        ) : (
+          /* ================================= */
+          /* EVENTS */
+          /* ================================= */
 
-                        </div>
+          <div className="space-y-4">
+            {events.map((event, index) => {
+              // --------------------------------
+              // Error ID
+              // --------------------------------
 
-                    </div>
+              const errorId = event.correlationId || event.data?.groupKey;
 
-                ) : (
+              // --------------------------------
+              // Error check
+              // --------------------------------
 
-                    /* ================================= */
-                    /* EVENTS */
-                    /* ================================= */
+              const isError = event.eventType === "ERROR_EVENT";
 
-                    <div className="space-y-4">
+              const isFailedRequest = event.eventType === "FAILED_REQUEST";
 
-                        {events.map(
-                            (event, index) => {
-
-                                // --------------------------------
-                                // Error ID
-                                // --------------------------------
-
-                                const errorId =
-                                    event.correlationId ||
-                                    event.data?.groupKey;
-
-
-                                // --------------------------------
-                                // Error check
-                                // --------------------------------
-
-                                const isError =
-                                    event.eventType ===
-                                    "ERROR_EVENT";
-
-                                const isFailedRequest =
-                                    event.eventType ===
-                                    "FAILED_REQUEST";
-
-
-                                return (
-
-                                    <div
-                                        key={`
+              return (
+                <div
+                  key={`
                                             ${errorId || "event"}
                                             -
                                             ${index}
                                         `}
-                                        className="
+                  className="
                                             rounded-lg
                                             border
                                             border-slate-700
                                             bg-slate-900
                                             p-4
                                         "
-                                    >
+                >
+                  {/* ================================= */}
+                  {/* EVENT HEADER */}
+                  {/* ================================= */}
 
-                                        {/* ================================= */}
-                                        {/* EVENT HEADER */}
-                                        {/* ================================= */}
-
-                                        <div
-                                            className="
+                  <div
+                    className="
                                                 flex
                                                 items-center
                                                 justify-between
                                             "
-                                        >
-
-                                            <div>
-
-                                                <span
-                                                    className="
+                  >
+                    <div>
+                      <span
+                        className="
                                                         font-semibold
                                                     "
-                                                >
+                      >
+                        {event.eventType || event.type}
+                      </span>
+                    </div>
 
-                                                    {
-                                                        event.eventType ||
-                                                        event.type
-                                                    }
-
-                                                </span>
-
-                                            </div>
-
-
-                                            {errorId && (
-
-                                                <span
-                                                    className="
+                    {errorId && (
+                      <span
+                        className="
                                                         text-xs
                                                         text-slate-500
                                                     "
-                                                >
+                      >
+                        {errorId}
+                      </span>
+                    )}
+                  </div>
 
-                                                    {errorId}
+                  {/* ================================= */}
+                  {/* ERROR DETAILS */}
+                  {/* ================================= */}
 
-                                                </span>
+                  {isError && (
+                    <div className="mt-3">
+                      {/* Error message */}
 
-                                            )}
-
-                                        </div>
-
-
-                                        {/* ================================= */}
-                                        {/* ERROR DETAILS */}
-                                        {/* ================================= */}
-
-                                        {isError && (
-
-                                            <div className="mt-3">
-
-                                                {/* Error message */}
-
-                                                <div
-                                                    className="
+                      <div
+                        className="
                                                         text-sm
                                                         text-slate-300
                                                     "
-                                                >
+                      >
+                        {event.data?.message ||
+                          event.message ||
+                          "Unknown error"}
+                      </div>
 
-                                                    {
-                                                        event.data?.message ||
-                                                        event.message ||
-                                                        "Unknown error"
-                                                    }
+                      {/* ================================= */}
+                      {/* EXPLAIN BUTTON */}
+                      {/* ================================= */}
 
-                                                </div>
-
-
-                                                {/* ================================= */}
-                                                {/* EXPLAIN BUTTON */}
-                                                {/* ================================= */}
-
-                                                <button
-                                                    onClick={() =>
-                                                        explainError(
-                                                            event
-                                                        )
-                                                    }
-
-                                                    disabled={
-                                                        explaining[
-                                                            errorId
-                                                        ]
-                                                    }
-
-                                                    className="
+                      <button
+                        onClick={() => explainError(event)}
+                        disabled={explaining[errorId]}
+                        className="
                                                         mt-3
                                                         rounded
                                                         bg-blue-600
@@ -759,134 +503,71 @@ function App() {
                                                         disabled:cursor-not-allowed
                                                         disabled:opacity-50
                                                     "
-                                                >
+                      >
+                        {explaining[errorId] ? "Explaining..." : "Explain"}
+                      </button>
 
-                                                    {
-                                                        explaining[
-                                                            errorId
-                                                        ]
-                                                            ? "Explaining..."
-                                                            : "Explain"
-                                                    }
+                      {/* ================================= */}
+                      {/* AI EXPLANATION */}
+                      {/* ================================= */}
 
-                                                </button>
-
-
-                                                {/* ================================= */}
-                                                {/* AI EXPLANATION */}
-                                                {/* ================================= */}
-
-                                                <ErrorExplanation
-
-                                                    explanation={
-                                                        explanations[
-                                                            errorId
-                                                        ]
-                                                    }
-
-                                                    streaming={
-                                                        explaining[
-                                                            errorId
-                                                        ]
-                                                    }
-
-                                                />
-
-                                            </div>
-
-                                        )}
-
-                                        {isFailedRequest && (
-
-                                            <div className="mt-3">
-
-                                                <div
-                                                    className="
-                                                        text-sm
-                                                        text-slate-300
-                                                    "
-                                                >
-
-                                                    {event.data?.status
-                                                        ? `HTTP ${event.data.status}`
-                                                        : event.status
-                                                            ? `HTTP ${event.status}`
-                                                        : "Network request failed"}
-
-                                                </div>
-
-                                                <button
-                                                    onClick={() =>
-                                                        explainFailedRequest(
-                                                            event
-                                                        )
-                                                    }
-
-                                                    disabled={
-                                                        explaining[
-                                                            errorId
-                                                        ]
-                                                    }
-
-                                                    className="
-                                                        mt-3
-                                                        rounded
-                                                        bg-blue-600
-                                                        px-3
-                                                        py-1.5
-                                                        text-xs
-                                                        font-medium
-                                                        hover:bg-blue-500
-                                                        disabled:cursor-not-allowed
-                                                        disabled:opacity-50
-                                                    "
-                                                >
-
-                                                    {
-                                                        explaining[
-                                                            errorId
-                                                        ]
-                                                            ? "Explaining..."
-                                                            : "Explain Failure"
-                                                    }
-
-                                                </button>
-
-                                                <SuggestedFixCard
-
-                                                    explanation={
-                                                        explanations[
-                                                            errorId
-                                                        ]
-                                                    }
-
-                                                    streaming={
-                                                        explaining[
-                                                            errorId
-                                                        ]
-                                                    }
-
-                                                />
-
-                                            </div>
-
-                                        )}
-
-                                    </div>
-
-                                );
-                            }
-                        )}
-
+                      <ErrorExplanation
+                        explanation={explanations[errorId]}
+                        streaming={explaining[errorId]}
+                      />
                     </div>
+                  )}
 
-                )}
+                  {isFailedRequest && (
+                    <div className="mt-3">
+                      <div
+                        className="
+                                                        text-sm
+                                                        text-slate-300
+                                                    "
+                      >
+                        {event.data?.status
+                          ? `HTTP ${event.data.status}`
+                          : event.status
+                            ? `HTTP ${event.status}`
+                            : "Network request failed"}
+                      </div>
 
-            </div>
+                      <button
+                        onClick={() => explainFailedRequest(event)}
+                        disabled={explaining[errorId]}
+                        className="
+                                                        mt-3
+                                                        rounded
+                                                        bg-blue-600
+                                                        px-3
+                                                        py-1.5
+                                                        text-xs
+                                                        font-medium
+                                                        hover:bg-blue-500
+                                                        disabled:cursor-not-allowed
+                                                        disabled:opacity-50
+                                                    "
+                      >
+                        {explaining[errorId]
+                          ? "Explaining..."
+                          : "Explain Failure"}
+                      </button>
 
-        </div>
-    );
+                      <SuggestedFixCard
+                        explanation={explanations[errorId]}
+                        streaming={explaining[errorId]}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
-
 
 export default App;

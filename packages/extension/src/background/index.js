@@ -5,50 +5,43 @@ const requestStore = new Map();
 
 let attachedTabId = null;
 let socket = null;
+let performanceTimer = null;
+let lastPerformanceSnapshot = null;
 
 // ------------------------------------
 // Connect to capture service
 // ------------------------------------
 
 function connectToCaptureService() {
-    if (socket && socket.connected) {
-        return Promise.resolve();
-    }
+  if (socket && socket.connected) {
+    return Promise.resolve();
+  }
 
-    return new Promise((resolve, reject) => {
-        socket = io("http://localhost:8082", {
-            transports: ["websocket"]
-        });
-
-        socket.on("connect", () => {
-            console.log(
-                "Connected to capture-svc:",
-                socket.id
-            );
-
-            socket.emit("EXTENSION_CONNECTED", {
-                message: "Extension connected successfully"
-            });
-
-            resolve();
-        });
-
-        socket.on("disconnect", (reason) => {
-            console.log(
-                "capture-svc disconnected:",
-                reason
-            );
-        });
-
-        socket.on("connect_error", (error) => {
-            console.error(
-                "capture-svc connection error:",
-                error.message
-            );
-
-            reject(error);
-        });
+  return new Promise((resolve, reject) => {
+    socket = io("http://localhost:8082", {
+      transports: ["websocket"],
     });
+
+    socket.on("connect", () => {
+      console.log("Connected to capture-svc:", socket.id);
+
+      socket.emit("EXTENSION_CONNECTED", {
+        message: "Extension connected successfully",
+      });
+
+      resolve();
+    });
+
+    socket.on("disconnect", (reason) => {
+      console.log("capture-svc disconnected:", reason);
+    });
+
+    socket.on("connect_error", (error) => {
+      console.error("capture-svc connection error:", error.message);
+
+      reject(error);
+    });
+  });
 }
 
 // ------------------------------------
@@ -56,15 +49,13 @@ function connectToCaptureService() {
 // ------------------------------------
 
 function sendToCaptureService(data) {
-    if (!socket || !socket.connected) {
-        console.warn(
-            "capture-svc is not connected"
-        );
+  if (!socket || !socket.connected) {
+    console.warn("capture-svc is not connected");
 
-        return;
-    }
+    return;
+  }
 
-    socket.emit(data.type, data);
+  socket.emit(data.type, data);
 }
 
 // ------------------------------------
@@ -72,272 +63,641 @@ function sendToCaptureService(data) {
 // ------------------------------------
 
 async function attachDebugger(tabId) {
+  if (attachedTabId === tabId) {
+    console.log(`Debugger already attached to tab ${tabId}`);
 
-    if (attachedTabId === tabId) {
+    return;
+  }
 
-        console.log(
-            `Debugger already attached to tab ${tabId}`
-        );
+  if (attachedTabId !== null) {
+    console.log(`Debugger already attached to tab ${attachedTabId}`);
 
-        return;
+    return;
+  }
+
+  try {
+    console.log(`Attaching debugger to tab ${tabId}...`);
+
+    await chrome.debugger.attach(
+      {
+        tabId: tabId,
+      },
+      "1.3",
+    );
+
+    attachedTabId = tabId;
+
+    console.log(`Debugger attached successfully to tab ${tabId}`);
+
+    // ------------------------------------
+    // Enable Network domain
+    // ------------------------------------
+
+    await chrome.debugger.sendCommand(
+      {
+        tabId: tabId,
+      },
+      "Network.enable",
+    );
+
+    console.log("Network domain enabled");
+
+    await chrome.debugger.sendCommand(
+      {
+        tabId,
+      },
+      "Page.enable",
+    );
+
+    await chrome.debugger.sendCommand(
+      {
+        tabId,
+      },
+      "Page.addScriptToEvaluateOnNewDocument",
+      {
+        source: `
+          (() => {
+            window.__DEVTOOLS_PERF_METRICS__ = {
+              lcp: null,
+              inp: null,
+              cls: 0
+            };
+
+            new PerformanceObserver((list) => {
+              const entries = list.getEntries();
+              const last = entries[entries.length - 1];
+
+              if (last) {
+                window.__DEVTOOLS_PERF_METRICS__.lcp = last.startTime;
+              }
+            }).observe({
+              type: "largest-contentful-paint",
+              buffered: true
+            });
+
+            new PerformanceObserver((list) => {
+              for (const entry of list.getEntries()) {
+                if (!entry.hadRecentInput) {
+                  window.__DEVTOOLS_PERF_METRICS__.cls += entry.value;
+                }
+              }
+            }).observe({
+              type: "layout-shift",
+              buffered: true
+            });
+
+            new PerformanceObserver((list) => {
+              for (const entry of list.getEntries()) {
+                if (entry.interactionId) {
+                  window.__DEVTOOLS_PERF_METRICS__.inp = Math.max(
+                    window.__DEVTOOLS_PERF_METRICS__.inp || 0,
+                    entry.duration
+                  );
+                }
+              }
+            }).observe({
+              type: "event",
+              durationThreshold: 16,
+              buffered: true
+            });
+          })();
+        `,
+      },
+    );
+
+    console.log("Performance observer registered for new documents");
+
+    // ------------------------------------
+    // Enable Performance domain
+    // ------------------------------------
+
+    await chrome.debugger.sendCommand(
+      {
+        tabId: tabId,
+      },
+      "Performance.enable",
+    );
+
+    console.log("Performance domain enabled");
+
+    await injectPerformanceObserver(tabId);
+
+    if (performanceTimer) {
+      clearInterval(performanceTimer);
     }
 
-    if (attachedTabId !== null) {
+    performanceTimer = setInterval(() => {
+      collectPerformanceMetrics(tabId);
+    }, 3000);
 
-        console.log(
-            `Debugger already attached to tab ${attachedTabId}`
+    // ------------------------------------
+    // Enable Log domain
+    // ------------------------------------
+
+    await chrome.debugger.sendCommand(
+      {
+        tabId: tabId,
+      },
+      "Log.enable",
+    );
+
+    console.log("Log domain enabled");
+
+    // ------------------------------------
+    // Enable Runtime domain
+    // ------------------------------------
+
+    await chrome.debugger.sendCommand(
+      {
+        tabId: tabId,
+      },
+      "Runtime.enable",
+    );
+
+    console.log("Runtime domain enabled");
+
+    // ------------------------------------
+    // Tell capture service
+    // ------------------------------------
+
+    sendToCaptureService({
+      type: "DEBUGGER_ATTACHED",
+      tabId: tabId,
+    });
+  } catch (error) {
+    console.error("Debugger attach failed:", error.message);
+
+    if (error.message && error.message.toLowerCase().includes("attached")) {
+      console.warn("Debugger is already attached to this tab.");
+
+      attachedTabId = tabId;
+
+      try {
+        await chrome.debugger.sendCommand(
+          {
+            tabId: tabId,
+          },
+          "Network.enable",
         );
 
-        return;
+        console.log("Network domain enabled on existing debugger session");
+
+        await chrome.debugger.sendCommand(
+          {
+            tabId,
+          },
+          "Page.enable",
+        );
+
+        await chrome.debugger.sendCommand(
+          {
+            tabId,
+          },
+          "Page.addScriptToEvaluateOnNewDocument",
+          {
+            source: `
+              (() => {
+                window.__DEVTOOLS_PERF_METRICS__ = {
+                  lcp: null,
+                  inp: null,
+                  cls: 0
+                };
+
+                new PerformanceObserver((list) => {
+                  const entries = list.getEntries();
+                  const last = entries[entries.length - 1];
+
+                  if (last) {
+                    window.__DEVTOOLS_PERF_METRICS__.lcp = last.startTime;
+                  }
+                }).observe({
+                  type: "largest-contentful-paint",
+                  buffered: true
+                });
+
+                new PerformanceObserver((list) => {
+                  for (const entry of list.getEntries()) {
+                    if (!entry.hadRecentInput) {
+                      window.__DEVTOOLS_PERF_METRICS__.cls += entry.value;
+                    }
+                  }
+                }).observe({
+                  type: "layout-shift",
+                  buffered: true
+                });
+
+                new PerformanceObserver((list) => {
+                  for (const entry of list.getEntries()) {
+                    if (entry.interactionId) {
+                      window.__DEVTOOLS_PERF_METRICS__.inp = Math.max(
+                        window.__DEVTOOLS_PERF_METRICS__.inp || 0,
+                        entry.duration
+                      );
+                    }
+                  }
+                }).observe({
+                  type: "event",
+                  durationThreshold: 16,
+                  buffered: true
+                });
+              })();
+            `,
+          },
+        );
+
+        console.log("Performance observer registered for new documents");
+
+        await chrome.debugger.sendCommand(
+          {
+            tabId: tabId,
+          },
+          "Performance.enable",
+        );
+
+        console.log("Performance domain enabled");
+
+        await injectPerformanceObserver(tabId);
+
+        if (performanceTimer) {
+          clearInterval(performanceTimer);
+        }
+
+        performanceTimer = setInterval(() => {
+          collectPerformanceMetrics(tabId);
+        }, 3000);
+
+        await chrome.debugger.sendCommand(
+          {
+            tabId: tabId,
+          },
+          "Log.enable",
+        );
+
+        console.log("Log domain enabled on existing debugger session");
+
+        await chrome.debugger.sendCommand(
+          {
+            tabId: tabId,
+          },
+          "Runtime.enable",
+        );
+
+        console.log("Runtime domain enabled on existing debugger session");
+      } catch (existingDebuggerError) {
+        console.error(
+          "Could not enable debugger domains:",
+          existingDebuggerError.message,
+        );
+      }
     }
+  }
+}
+
+// ------------------------------------
+// Inject PerformanceObserver
+// ------------------------------------
+async function injectPerformanceObserver(tabId) {
 
     try {
 
+        const result =
+            await chrome.debugger.sendCommand(
+                {
+                    tabId
+                },
+                "Runtime.evaluate",
+                {
+                    expression: `
+                        (() => {
+
+                            window.__DEVTOOLS_PERF_METRICS__ = {
+                                lcp: null,
+                                inp: null,
+                                cls: 0
+                            };
+
+                            // -------------------------
+                            // LCP
+                            // -------------------------
+
+                            new PerformanceObserver(
+                                (list) => {
+
+                                    const entries =
+                                        list.getEntries();
+
+                                    const last =
+                                        entries[
+                                            entries.length - 1
+                                        ];
+
+                                    if (last) {
+
+                                        window.__DEVTOOLS_PERF_METRICS__.lcp =
+                                            last.startTime;
+
+                                    }
+                                }
+                            ).observe({
+                                type: "largest-contentful-paint",
+                                buffered: true
+                            });
+
+
+                            // -------------------------
+                            // CLS
+                            // -------------------------
+
+                            new PerformanceObserver(
+                                (list) => {
+
+                                    for (
+                                        const entry
+                                        of list.getEntries()
+                                    ) {
+
+                                        if (
+                                            !entry.hadRecentInput
+                                        ) {
+
+                                            window.__DEVTOOLS_PERF_METRICS__.cls +=
+                                                entry.value;
+
+                                        }
+                                    }
+                                }
+                            ).observe({
+                                type: "layout-shift",
+                                buffered: true
+                            });
+
+
+                            // -------------------------
+                            // INP
+                            // -------------------------
+
+                            new PerformanceObserver(
+                                (list) => {
+
+                                    for (
+                                        const entry
+                                        of list.getEntries()
+                                    ) {
+
+                                        if (
+                                            entry.interactionId
+                                        ) {
+
+                                            const current =
+                                                window.__DEVTOOLS_PERF_METRICS__.inp;
+
+                                            window.__DEVTOOLS_PERF_METRICS__.inp =
+                                                Math.max(
+                                                    current || 0,
+                                                    entry.duration
+                                                );
+
+                                        }
+                                    }
+                                }
+                            ).observe({
+                                type: "event",
+                                durationThreshold: 16,
+                                buffered: true
+                            });
+
+
+                            return "PerformanceObserver installed";
+
+                        })()
+                    `,
+                    returnByValue: true
+                }
+            );
+
+            console.log(
+                "Performance observer:",
+                result.result?.value
+            );
+
+        } catch (error) {
+
+            console.error(
+                "Performance observer injection failed:",
+                error.message
+            );
+        }
+}
+
+// ------------------------------------
+// Collect Performance Metrics
+// ------------------------------------
+async function collectPerformanceMetrics(tabId) {
+
+    try {
+
+        const result =
+            await chrome.debugger.sendCommand(
+                {
+                    tabId
+                },
+                "Runtime.evaluate",
+                {
+                    expression: `
+                        JSON.stringify(
+                            window.__DEVTOOLS_PERF_METRICS__ || {}
+                        )
+                    `,
+                    returnByValue: true
+                }
+            );
+
+
+        const raw =
+            result.result?.value;
+
+
         console.log(
-            `Attaching debugger to tab ${tabId}...`
+            "RAW PERFORMANCE:",
+            raw
         );
 
-        await chrome.debugger.attach(
-            {
-                tabId: tabId
-            },
-            "1.3"
-        );
 
-        attachedTabId = tabId;
+        if (!raw) {
+            return;
+        }
+
+
+        const metrics =
+            JSON.parse(raw);
+
+        const snapshot = JSON.stringify(metrics);
+
+        if (snapshot === lastPerformanceSnapshot) {
+            return;
+        }
+
+        lastPerformanceSnapshot = snapshot;
 
         console.log(
-            `Debugger attached successfully to tab ${tabId}`
+            "PERFORMANCE METRICS:",
+            metrics
         );
 
-        // ------------------------------------
-        // Enable Network domain
-        // ------------------------------------
-
-        await chrome.debugger.sendCommand(
-            {
-                tabId: tabId
-            },
-            "Network.enable"
-        );
-
-        console.log(
-            "Network domain enabled"
-        );
-
-        // ------------------------------------
-        // Enable Log domain
-        // ------------------------------------
-
-        await chrome.debugger.sendCommand(
-            {
-                tabId: tabId
-            },
-            "Log.enable"
-        );
-
-        console.log(
-            "Log domain enabled"
-        );
-
-        // ------------------------------------
-        // Enable Runtime domain
-        // ------------------------------------
-
-        await chrome.debugger.sendCommand(
-            {
-                tabId: tabId
-            },
-            "Runtime.enable"
-        );
-
-        console.log(
-            "Runtime domain enabled"
-        );
-
-        // ------------------------------------
-        // Tell capture service
-        // ------------------------------------
 
         sendToCaptureService({
-            type: "DEBUGGER_ATTACHED",
-            tabId: tabId
+
+            type: "PERFORMANCE_EVENT",
+
+            tabId,
+
+            url:
+                "current-page",
+
+            timestamp:
+                Date.now(),
+
+            metrics: {
+
+                lcp:
+                    metrics.lcp ?? null,
+
+                inp:
+                    metrics.inp ?? null,
+
+                cls:
+                    metrics.cls ?? 0
+            }
         });
 
     } catch (error) {
 
         console.error(
-            "Debugger attach failed:",
+            "Performance collection failed:",
             error.message
         );
-
-        if (
-            error.message &&
-            error.message
-                .toLowerCase()
-                .includes("attached")
-        ) {
-
-            console.warn(
-                "Debugger is already attached to this tab."
-            );
-
-            attachedTabId = tabId;
-
-            try {
-
-                await chrome.debugger.sendCommand(
-                    {
-                        tabId: tabId
-                    },
-                    "Network.enable"
-                );
-
-                console.log(
-                    "Network domain enabled on existing debugger session"
-                );
-
-                await chrome.debugger.sendCommand(
-                    {
-                        tabId: tabId
-                    },
-                    "Log.enable"
-                );
-
-                console.log(
-                    "Log domain enabled on existing debugger session"
-                );
-
-                await chrome.debugger.sendCommand(
-                    {
-                        tabId: tabId
-                    },
-                    "Runtime.enable"
-                );
-
-                console.log(
-                    "Runtime domain enabled on existing debugger session"
-                );
-
-            } catch (existingDebuggerError) {
-
-                console.error(
-                    "Could not enable debugger domains:",
-                    existingDebuggerError.message
-                );
-            }
-        }
     }
 }
-
 // ------------------------------------
 // Extension action click
 // ------------------------------------
 
-chrome.action.onClicked.addListener(
-    async (tab) => {
+chrome.action.onClicked.addListener(async (tab) => {
+  if (!tab.id) {
+    console.error("No active tab ID");
 
-        if (!tab.id) {
+    return;
+  }
 
-            console.error(
-                "No active tab ID"
-            );
+  console.log(`Starting debugger for tab ${tab.id}`);
 
-            return;
-        }
+  try {
+    await connectToCaptureService();
 
-        console.log(
-            `Starting debugger for tab ${tab.id}`
-        );
-
-        try {
-
-            await connectToCaptureService();
-
-            await attachDebugger(tab.id);
-
-        } catch (error) {
-
-            console.error(
-                "Failed to start debugger:",
-                error.message
-            );
-        }
-    }
-);
+    await attachDebugger(tab.id);
+  } catch (error) {
+    console.error("Failed to start debugger:", error.message);
+  }
+});
 
 // ------------------------------------
 // CDP events
 // ------------------------------------
 
-chrome.debugger.onEvent.addListener(
-    async (source, method, params) => {
+chrome.debugger.onEvent.addListener(async (source, method, params) => {
+  if (source.tabId !== attachedTabId) {
+    return;
+  }
 
-        if (
-            source.tabId !== attachedTabId
-        ) {
-            return;
-        }
+  // ====================================
+  // NETWORK REQUEST
+  // ====================================
 
-        // ====================================
-        // NETWORK REQUEST
-        // ====================================
+  if (method === "Network.requestWillBeSent") {
+    requestStore.set(params.requestId, {
+      method: params.request.method,
 
-     if (
-    method === "Network.requestWillBeSent"
-) {
+      url: params.request.url,
 
-    requestStore.set(
-        params.requestId,
-        {
-            method:
-                params.request.method,
-
-            url:
-                params.request.url,
-
-            headers:
-                params.request.headers
-        }
-    );
-
+      headers: params.request.headers,
+    });
 
     sendToCaptureService({
+      type: "NETWORK_REQUEST",
 
-        type:
-            "NETWORK_REQUEST",
+      tabId: source.tabId,
 
-        tabId:
-            source.tabId,
+      requestId: params.requestId,
 
-        requestId:
-            params.requestId,
+      url: params.request.url,
 
-        url:
-            params.request.url,
+      method: params.request.method,
 
-        method:
-            params.request.method,
-
-        timestamp:
-            params.timestamp
+      timestamp: params.timestamp,
     });
-}
+  }
 
-        // ====================================
-        // NETWORK RESPONSE
-        // ====================================
+  // ====================================
+  // NETWORK RESPONSE
+  // ====================================
 
-    if (method === "Network.responseReceived") {
-
+  if (method === "Network.responseReceived") {
     const response = params.response;
-        const originalRequest =
-                requestStore.get(
-                        params.requestId
-                );
+    const originalRequest = requestStore.get(params.requestId);
 
     const responseData = {
-        type: "NETWORK_RESPONSE",
+      type: "NETWORK_RESPONSE",
+
+      tabId: source.tabId,
+
+      requestId: params.requestId,
+
+      url: response.url,
+
+      method: originalRequest?.method || "UNKNOWN",
+
+      status: response.status,
+
+      statusText: response.statusText,
+
+      mimeType: response.mimeType,
+
+      headers: response.headers,
+
+      timestamp: params.timestamp,
+    };
+
+    console.log("RESPONSE:", response.status, response.url);
+
+    sendToCaptureService(responseData);
+
+    // --------------------------------
+    // Failed HTTP request
+    // --------------------------------
+
+    if (response.status >= 400 && response.status < 600) {
+      console.log("FAILED REQUEST:", response.status, response.url);
+
+      let responseBody = null;
+
+      try {
+        const result = await chrome.debugger.sendCommand(
+          {
+            tabId: source.tabId,
+          },
+          "Network.getResponseBody",
+          {
+            requestId: params.requestId,
+          },
+        );
+
+        responseBody = result.body;
+      } catch (error) {
+        console.warn("Could not get response body:", error.message);
+      }
+
+      sendToCaptureService({
+        type: "FAILED_REQUEST",
 
         tabId: source.tabId,
 
@@ -345,9 +705,7 @@ chrome.debugger.onEvent.addListener(
 
         url: response.url,
 
-        method:
-            originalRequest?.method ||
-            "UNKNOWN",
+        method: originalRequest?.method || "UNKNOWN",
 
         status: response.status,
 
@@ -355,325 +713,157 @@ chrome.debugger.onEvent.addListener(
 
         mimeType: response.mimeType,
 
-        headers: response.headers,
+        requestHeaders: originalRequest?.headers || {},
 
-        timestamp: params.timestamp
+        responseHeaders: response.headers || {},
+
+        responseBody,
+
+        timestamp: params.timestamp,
+      });
+    }
+
+    requestStore.delete(params.requestId);
+  }
+  // ====================================
+  // CONSOLE / LOG ERRORS
+  // ====================================
+
+  if (method === "Log.entryAdded") {
+    const entry = params.entry;
+
+    const errorEvent = {
+      type: "ERROR_EVENT",
+
+      tabId: source.tabId,
+
+      message: entry.text || "Unknown console error",
+
+      url: entry.url || "",
+
+      source: entry.source || "console",
+
+      timestamp: entry.timestamp ? entry.timestamp / 1000 : Date.now() / 1000,
     };
 
+    console.log("ERROR:", errorEvent.message);
 
-    console.log(
-        "RESPONSE:",
-        response.status,
-        response.url
-    );
+    sendToCaptureService(errorEvent);
+  }
 
+  // ====================================
+  // JAVASCRIPT EXCEPTIONS
+  // ====================================
+  if (method === "Runtime.exceptionThrown") {
+    const exceptionDetails = params.exceptionDetails;
 
-    sendToCaptureService(
-        responseData
-    );
+    const exception = exceptionDetails.exception;
 
+    const errorEvent = {
+      type: "ERROR_EVENT",
 
-    // --------------------------------
-    // Failed HTTP request
-    // --------------------------------
+      tabId: source.tabId,
 
-    if (
-        response.status >= 400 &&
-        response.status < 600
-    ) {
+      message:
+        exception?.description ||
+        exceptionDetails.text ||
+        "JavaScript exception",
 
-        console.log(
-            "FAILED REQUEST:",
-            response.status,
-            response.url
-        );
+      url: exceptionDetails.url || "",
 
+      stack: exception?.description || "",
 
-        let responseBody = null;
+      source: "javascript",
 
+      timestamp: exceptionDetails.timestamp
+        ? exceptionDetails.timestamp / 1000
+        : Date.now() / 1000,
 
-        try {
+      lineNumber: exceptionDetails.lineNumber ?? null,
 
-            const result =
-                await chrome.debugger.sendCommand(
-                    {
-                        tabId: source.tabId
-                    },
-                    "Network.getResponseBody",
-                    {
-                        requestId:
-                            params.requestId
-                    }
-                );
+      columnNumber: exceptionDetails.columnNumber ?? null,
+    };
 
+    console.log("RUNTIME ERROR:", errorEvent.message);
 
-            responseBody =
-                result.body;
+    sendToCaptureService(errorEvent);
+  }
 
-        } catch (error) {
+  if (method === "Network.loadingFailed") {
+    console.log("NETWORK LOAD FAILED:", params.errorText, params.requestId);
 
-            console.warn(
-                "Could not get response body:",
-                error.message
-            );
-        }
-
-
-        sendToCaptureService({
-
-            type:
-                "FAILED_REQUEST",
-
-            tabId:
-                source.tabId,
-
-            requestId:
-                params.requestId,
-
-            url:
-                response.url,
-
-            method:
-                originalRequest?.method ||
-                "UNKNOWN",
-
-            status:
-                response.status,
-
-            statusText:
-                response.statusText,
-
-            mimeType:
-                response.mimeType,
-
-            requestHeaders:
-                originalRequest?.headers || {},
-
-            responseHeaders:
-                response.headers || {},
-
-            responseBody,
-
-            timestamp:
-                params.timestamp
-        });
-    }
-
-    requestStore.delete(
-        params.requestId
-    );
-}
-        // ====================================
-        // CONSOLE / LOG ERRORS
-        // ====================================
-
-        if (
-            method === "Log.entryAdded"
-        ) {
-
-            const entry = params.entry;
-
-            const errorEvent = {
-
-                type: "ERROR_EVENT",
-
-                tabId: source.tabId,
-
-                message:
-                    entry.text ||
-                    "Unknown console error",
-
-                url:
-                    entry.url ||
-                    "",
-
-                source:
-                    entry.source ||
-                    "console",
-
-                timestamp:
-                    entry.timestamp
-                        ? entry.timestamp / 1000
-                        : Date.now() / 1000
-            };
-
-            console.log(
-                "ERROR:",
-                errorEvent.message
-            );
-
-            sendToCaptureService(errorEvent);
-        }
-
-        // ====================================
-        // JAVASCRIPT EXCEPTIONS
-        // ==================================== 
-    if (
-            method === "Runtime.exceptionThrown"
-        ) {
-
-            const exceptionDetails =
-                params.exceptionDetails;
-
-            const exception =
-                exceptionDetails.exception;
-
-            const errorEvent = {
-
-                type: "ERROR_EVENT",
-
-                tabId: source.tabId,
-
-                message:
-                    exception?.description ||
-                    exceptionDetails.text ||
-                    "JavaScript exception",
-
-                url:
-                    exceptionDetails.url ||
-                    "",
-
-                stack:
-                    exception?.description ||
-                    "",
-
-                source:
-                    "javascript",
-
-                timestamp:
-                    exceptionDetails.timestamp
-                        ? exceptionDetails.timestamp / 1000
-                        : Date.now() / 1000,
-
-                lineNumber:
-                    exceptionDetails.lineNumber ??
-                    null,
-
-                columnNumber:
-                    exceptionDetails.columnNumber ??
-                    null
-            };
-
-            console.log(
-                "RUNTIME ERROR:",
-                errorEvent.message
-            );
-
-            sendToCaptureService(errorEvent);
-        }
-
-        if (
-    method === "Network.loadingFailed"
-) {
-
-    console.log(
-        "NETWORK LOAD FAILED:",
-        params.errorText,
-        params.requestId
-    );
-
-
-    const originalRequest =
-        requestStore.get(
-            params.requestId
-        );
-
+    const originalRequest = requestStore.get(params.requestId);
 
     sendToCaptureService({
+      type: "FAILED_REQUEST",
 
-        type:
-            "FAILED_REQUEST",
+      tabId: source.tabId,
 
-        tabId:
-            source.tabId,
+      requestId: params.requestId,
 
-        requestId:
-            params.requestId,
+      url: originalRequest?.url || "",
 
-        url:
-            originalRequest?.url ||
-            "",
+      method: originalRequest?.method || "UNKNOWN",
 
-        method:
-            originalRequest?.method ||
-            "UNKNOWN",
+      status: null,
 
-        status:
-            null,
+      errorText: params.errorText,
 
-        errorText:
-            params.errorText,
+      canceled: params.canceled || false,
 
-        canceled:
-            params.canceled || false,
+      blockedReason: params.blockedReason || null,
 
-        blockedReason:
-            params.blockedReason || null,
-
-        timestamp:
-            params.timestamp
+      timestamp: params.timestamp,
     });
 
-
-    requestStore.delete(
-        params.requestId
-    );
-}
-    }
-);
+    requestStore.delete(params.requestId);
+  }
+});
 
 // ------------------------------------
 // Debugger detached
 // ------------------------------------
 
-chrome.debugger.onDetach.addListener(
-    (source, reason) => {
+chrome.debugger.onDetach.addListener((source, reason) => {
+  if (source.tabId !== attachedTabId) {
+    return;
+  }
 
-        if (
-            source.tabId !== attachedTabId
-        ) {
-            return;
-        }
+  console.log(`Debugger detached from tab ${source.tabId}`);
 
-        console.log(
-            `Debugger detached from tab ${source.tabId}`
-        );
+  console.log("Reason:", reason);
 
-        console.log(
-            "Reason:",
-            reason
-        );
+  sendToCaptureService({
+    type: "DEBUGGER_DETACHED",
 
-        sendToCaptureService({
+    tabId: source.tabId,
 
-            type: "DEBUGGER_DETACHED",
+    reason: reason,
+  });
 
-            tabId: source.tabId,
+  if (performanceTimer) {
 
-            reason: reason
-        });
+    clearInterval(
+        performanceTimer
+    );
 
-        attachedTabId = null;
-    }
-);
+    performanceTimer = null;
+  }
+
+  lastPerformanceSnapshot = null;
+  attachedTabId = null;
+});
 
 // ------------------------------------
 // Tab closed
 // ------------------------------------
 
-chrome.tabs.onRemoved.addListener(
-    (tabId) => {
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (tabId !== attachedTabId) {
+    return;
+  }
 
-        if (
-            tabId !== attachedTabId
-        ) {
-            return;
-        }
+  console.log(`Attached tab ${tabId} was closed`);
 
-        console.log(
-            `Attached tab ${tabId} was closed`
-        );
-
-        attachedTabId = null;
-    }
-);
+  attachedTabId = null;
+});

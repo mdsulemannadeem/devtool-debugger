@@ -5,6 +5,7 @@ const RABBITMQ_URL =
 
 const NETWORK_QUEUE_NAME = "network-events";
 const ERROR_QUEUE_NAME = "error-events";
+const PERF_QUEUE_NAME = "perf-events";
 
 let channel = null;
 
@@ -20,9 +21,15 @@ async function connectQueue() {
     await channel.assertQueue(ERROR_QUEUE_NAME, {
         durable: true
     });
+    await channel.assertQueue(
+    PERF_QUEUE_NAME,
+    {
+        durable: true
+    }
+);
 
     console.log(
-        `RabbitMQ queues are ready: "${NETWORK_QUEUE_NAME}", "${ERROR_QUEUE_NAME}"`
+        `RabbitMQ queues are ready: "${NETWORK_QUEUE_NAME}", "${ERROR_QUEUE_NAME}", "${PERF_QUEUE_NAME}"`
     );
 
     connection.on("error", (error) => {
@@ -65,10 +72,21 @@ function publishErrorEvent(event) {
     return publishToQueue(ERROR_QUEUE_NAME, event);
 }
 
+function publishPerformanceEvent(event) {
+    return publishToQueue(PERF_QUEUE_NAME, event);
+}
+
+function publishPerfEvent(event) {
+    return publishPerformanceEvent(event);
+}
+
 module.exports = {
     connectQueue,
     publishNetworkEvent,
     publishErrorEvent,
+    publishPerformanceEvent,
+    publishPerfEvent,
     NETWORK_QUEUE_NAME,
-    ERROR_QUEUE_NAME
+    ERROR_QUEUE_NAME,
+    PERF_QUEUE_NAME
 };

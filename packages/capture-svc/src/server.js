@@ -1,11 +1,12 @@
 const http = require("http");
 const { Server } = require("socket.io");
-
 const {
     connectQueue,
     publishNetworkEvent,
-    publishErrorEvent
+    publishErrorEvent,
+    publishPerformanceEvent
 } = require("./queue");
+const { normalizePerformanceEvent } = require("./performance");
 const { groupErrorEvent } = require("./error-dedupe");
 
 const server = http.createServer();
@@ -71,6 +72,22 @@ io.on("connection", (socket) => {
             correlationId: data.requestId,
             timestamp: Date.now(),
             data: data
+        });
+    });
+
+    socket.on("PERFORMANCE_EVENT", (data) => {
+        const normalized = normalizePerformanceEvent(data);
+
+        console.log(
+            "Performance event captured:",
+            normalized.metrics
+        );
+
+        publishPerformanceEvent({
+            eventType: "PERFORMANCE_EVENT",
+            correlationId: `${normalized.tabId}-${normalized.timestamp}`,
+            timestamp: Date.now(),
+            data: normalized
         });
     });
 
