@@ -22,9 +22,6 @@ async function streamPrompt(prompt, onChunk) {
     const stream = await ai.models.generateContentStream({
         model: "gemini-3.6-flash",
         contents: prompt,
-        config: {
-            maxOutputTokens: 1200
-        }
     });
 
     for await (const chunk of stream) {

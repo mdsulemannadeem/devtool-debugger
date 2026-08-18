@@ -7,6 +7,7 @@ import {
 const RESULT_QUEUE_NAME =
     "ai-results";
 
+
 export async function startAIResultsConsumer(
     io
 ) {
@@ -16,8 +17,10 @@ export async function startAIResultsConsumer(
             RABBITMQ_URL
         );
 
+
     const channel =
         await connection.createChannel();
+
 
     await channel.assertQueue(
         RESULT_QUEUE_NAME,
@@ -26,9 +29,11 @@ export async function startAIResultsConsumer(
         }
     );
 
+
     console.log(
         `[gateway] Listening on queue: ${RESULT_QUEUE_NAME}`
     );
+
 
     channel.consume(
         RESULT_QUEUE_NAME,
@@ -39,6 +44,7 @@ export async function startAIResultsConsumer(
                 return;
             }
 
+
             try {
 
                 const data =
@@ -46,16 +52,50 @@ export async function startAIResultsConsumer(
                         msg.content.toString()
                     );
 
+
                 console.log(
                     "[gateway] AI result received:",
                     data.eventType,
-                    data.errorId
+                    data.errorId ||
+                    data.correlationId
                 );
+
+
+                // =================================
+                // PERFORMANCE REPORT
+                // =================================
+
+                if (
+                    data.eventType ===
+                    "AI_PERFORMANCE_REPORT"
+                ) {
+
+                    console.log(
+                        "[gateway] Performance AI result received"
+                    );
+
+
+                    io.emit(
+                        "AI_PERFORMANCE_REPORT",
+                        data
+                    );
+
+
+                    channel.ack(msg);
+
+                    return;
+                }
+
+
+                // =================================
+                // OTHER AI RESULTS
+                // =================================
 
                 io.emit(
                     data.eventType,
                     data
                 );
+
 
                 channel.ack(msg);
 
@@ -65,6 +105,7 @@ export async function startAIResultsConsumer(
                     "[gateway] AI result error:",
                     error.message
                 );
+
 
                 channel.nack(
                     msg,

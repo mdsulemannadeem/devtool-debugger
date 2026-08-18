@@ -2,9 +2,11 @@ const {
     startConsumer
 } = require("./mq/consumer");
 
+
 const {
     startAIRequestConsumer
 } = require("./mq/request-consumer");
+
 
 const {
     connectProducer,
@@ -13,10 +15,21 @@ const {
     publishAIResult
 } = require("./mq/producer");
 
+
 const {
     explainErrorStream,
     explainFailedRequestStream
 } = require("./ai/error-explainer");
+
+
+const {
+    startPerformanceConsumer
+} = require("./mq/performance-consumer");
+
+
+// ====================================
+// START AI WORKER
+// ====================================
 
 async function start() {
 
@@ -24,9 +37,18 @@ async function start() {
         "[ai-svc] Starting AI worker..."
     );
 
+
+    // ====================================
+    // RabbitMQ Producer
+    // ====================================
+
     await connectProducer();
 
-    // Existing error-events consumer
+
+    // ====================================
+    // ERROR EVENTS
+    // ====================================
+
     await startConsumer(
         async (errorEvent) => {
 
@@ -35,12 +57,18 @@ async function start() {
                 errorEvent.eventType
             );
 
-            // Monday wala processing
-            // yahan existing logic rehne do
+            // Existing Monday error processing.
+            // Keep your existing error-events
+            // processing here.
+
         }
     );
 
-    // Tuesday explain requests
+
+    // ====================================
+    // AI REQUESTS
+    // ====================================
+
     await startAIRequestConsumer(
         async (request) => {
 
@@ -50,13 +78,20 @@ async function start() {
                 request.errorId
             );
 
+
             try {
 
+                // --------------------------------
+                // Failed request explanation
+                // --------------------------------
+
                 if (
-                    request.type === "EXPLAIN_FAILED_REQUEST"
+                    request.type ===
+                    "EXPLAIN_FAILED_REQUEST"
                 ) {
 
                     await explainFailedRequestStream(
+
                         request.failedRequest,
 
                         async (chunk) => {
@@ -66,6 +101,7 @@ async function start() {
                                 chunk
                             );
 
+
                             publishAIStreamChunk(
                                 request.errorId,
                                 chunk
@@ -73,9 +109,16 @@ async function start() {
                         }
                     );
 
-                } else {
+                }
+
+                // --------------------------------
+                // Normal error explanation
+                // --------------------------------
+
+                else {
 
                     await explainErrorStream(
+
                         request,
 
                         async (chunk) => {
@@ -85,6 +128,7 @@ async function start() {
                                 chunk
                             );
 
+
                             publishAIStreamChunk(
                                 request.errorId,
                                 chunk
@@ -93,9 +137,15 @@ async function start() {
                     );
                 }
 
+
+                // --------------------------------
+                // Explanation completed
+                // --------------------------------
+
                 publishAIExplanationDone(
                     request.errorId
                 );
+
 
                 console.log(
                     "[ai-svc] Explanation completed:",
@@ -105,11 +155,13 @@ async function start() {
             } catch (error) {
 
                 console.error(
-                    "[ai-svc] Failed request analysis error:",
+                    "[ai-svc] AI explanation error:",
                     error.message
                 );
 
+
                 publishAIResult({
+
                     eventType:
                         "AI_EXPLANATION_ERROR",
 
@@ -123,15 +175,33 @@ async function start() {
                         Date.now()
                 });
 
+
                 throw error;
             }
         }
     );
 
+
+    // ====================================
+    // PERFORMANCE EVENTS
+    // ====================================
+
+    await startPerformanceConsumer();
+
+
+    // ====================================
+    // WORKER READY
+    // ====================================
+
     console.log(
         "[ai-svc] AI worker is running"
     );
 }
+
+
+// ====================================
+// START
+// ====================================
 
 start().catch(
     (error) => {

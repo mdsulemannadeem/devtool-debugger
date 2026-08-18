@@ -7,7 +7,8 @@ import {
 } from "./ws/index.js";
 
 import {
-    connectProducer
+    connectProducer,
+    publishPerformanceForAI
 } from "./mq/producer.js";
 
 import {
@@ -21,6 +22,7 @@ import {
 import {
     broadcastEvent
 } from "./ws/broadcast.js";
+
 
 const httpServer = http.createServer();
 
@@ -44,25 +46,54 @@ async function start() {
 
 
         // --------------------------------
-        // Network events consumer
+        // Performance events consumer
         // --------------------------------
 
-     await startConsumer(
-    "perf-events",
-    (data) => {
+        await startConsumer(
+            "perf-events",
 
-        console.log(
-            "[gateway] Performance event received:",
-            data.eventType
+            (data) => {
+
+                console.log(
+                    "[gateway] Performance event received:",
+                    data.eventType
+                );
+
+
+                // --------------------------------
+                // Send performance event to panel
+                // --------------------------------
+
+                io.emit(
+                    "PERFORMANCE_EVENT",
+                    data
+                );
+
+
+                // --------------------------------
+                // Forward performance event to AI
+                // --------------------------------
+
+                const published =
+                    publishPerformanceForAI(data);
+
+
+                if (published) {
+
+                    console.log(
+                        "[gateway] Performance event forwarded to AI service"
+                    );
+
+                } else {
+
+                    console.error(
+                        "[gateway] Failed to forward performance event to AI service"
+                    );
+
+                }
+
+            }
         );
-
-
-        io.emit(
-            "PERFORMANCE_EVENT",
-            data
-        );
-    }
-);
 
 
         // --------------------------------
@@ -71,6 +102,7 @@ async function start() {
 
         await startConsumer(
             "error-events",
+
             (data) => {
 
                 console.log(
@@ -78,10 +110,12 @@ async function start() {
                     data.eventType
                 );
 
+
                 broadcastEvent(
                     io,
                     data
                 );
+
             }
         );
 
@@ -99,6 +133,7 @@ async function start() {
 
         httpServer.listen(
             PORT,
+
             () => {
 
                 console.log(
@@ -116,6 +151,7 @@ async function start() {
         );
 
         process.exit(1);
+
     }
 }
 

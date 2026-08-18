@@ -1,9 +1,14 @@
 import amqp from "amqplib";
 import { RABBITMQ_URL } from "../config/env.js";
 
+let channel = null;
+
+
 const AI_REQUEST_QUEUE = "ai-requests";
 
-let channel = null;
+
+const AI_PERFORMANCE_QUEUE =
+    "ai-performance-events";
 
 export async function connectProducer() {
 
@@ -20,11 +25,51 @@ export async function connectProducer() {
         }
     );
 
-    console.log(
-        `[gateway] Queue ready: ${AI_REQUEST_QUEUE}`
+    await channel.assertQueue(
+        AI_PERFORMANCE_QUEUE,
+        {
+            durable: true
+        }
     );
 
-    return connection;
+    console.log(
+        "[gateway] Queue ready: ai-requests"
+    );
+
+    console.log(
+        "[gateway] Queue ready:",
+        AI_PERFORMANCE_QUEUE
+    );
+}
+
+
+export function publishPerformanceForAI(event) {
+
+    if (!channel) {
+
+        console.error(
+            "[gateway] RabbitMQ channel not ready"
+        );
+
+        return false;
+    }
+
+    return channel.sendToQueue(
+        AI_PERFORMANCE_QUEUE,
+
+        Buffer.from(
+            JSON.stringify(event)
+        ),
+
+        {
+            persistent: true,
+            contentType: "application/json"
+        }
+    );
+}
+
+
+export async function connectAiProducer() {
 }
 
 export function publishAIRequest(data) {

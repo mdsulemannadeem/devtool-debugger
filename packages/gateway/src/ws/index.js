@@ -3,6 +3,7 @@ import { Server } from "socket.io";
 import { log } from "../utils/logger.js";
 
 import {
+    publishPerformanceForAI,
     publishAIRequest
 } from "../mq/producer.js";
 
