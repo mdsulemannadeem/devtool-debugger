@@ -36,6 +36,11 @@ function App() {
     const [performanceReport, setPerformanceReport] =
         useState(null);
 
+    const [slowElements, setSlowElements] = useState([]);
+    const [paintRects, setPaintRects] = useState([]);
+    const [inspectedNode, setInspectedNode] = useState(null);
+    const [inspectError, setInspectError] = useState("");
+
 
     // ====================================
     // Socket.IO connection
@@ -286,6 +291,20 @@ function App() {
             }
         );
 
+        socket.on("DOM_EVENT", (event) => {
+            const data = event.data || event;
+            if (event.eventType === "DOM_SLOW_ELEMENTS") {
+                setSlowElements(data.elements || []);
+            } else if (event.eventType === "DOM_PAINT_RECTS") {
+                setPaintRects(data.rects || []);
+            } else if (event.eventType === "DOM_INSPECTED") {
+                setInspectedNode(data.node || null);
+                setInspectError("");
+            } else if (event.eventType === "DOM_DEBUGGER_ERROR") {
+                setInspectError(data.message || "Debugger is unavailable.");
+            }
+        });
+
 
         // ====================================
         // AI PERFORMANCE REPORT
@@ -338,6 +357,22 @@ function App() {
         };
 
     }, []);
+
+    function startInspecting() {
+        setInspectError("");
+        if (!chrome?.runtime?.sendMessage || !chrome?.devtools?.inspectedWindow) {
+            setInspectError("Click-to-inspect is only available from the DevTools panel.");
+            return;
+        }
+        chrome.runtime.sendMessage(
+            { type: "START_DOM_INSPECT", tabId: chrome.devtools.inspectedWindow.tabId },
+            (response) => {
+                if (chrome.runtime.lastError || !response?.ok) {
+                    setInspectError(response?.error || chrome.runtime.lastError?.message || "Could not start inspection.");
+                }
+            }
+        );
+    }
 
 
     // ====================================
@@ -589,7 +624,40 @@ function App() {
 
                 )}
 
-            </div>
+                </div>
+
+                <section className="mb-4 rounded-lg border border-slate-700 bg-slate-900 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                        <div>
+                            <h2 className="text-lg font-semibold">DOM inspector</h2>
+                            <p className="text-xs text-slate-400">Select an element on the page to inspect it.</p>
+                        </div>
+                        <button
+                            onClick={startInspecting}
+                            className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium hover:bg-blue-500"
+                        >
+                            Inspect element
+                        </button>
+                    </div>
+                    {inspectError && <p className="mt-3 text-sm text-amber-300">{inspectError}</p>}
+                    {inspectedNode && (
+                        <p className="mt-3 text-sm text-slate-200">
+                            Selected: <span className="font-mono">{inspectedNode.nodeName?.toLowerCase()}</span>
+                            {inspectedNode.rect && ` — ${Math.round(inspectedNode.rect.width)} × ${Math.round(inspectedNode.rect.height)} at ${Math.round(inspectedNode.rect.x)}, ${Math.round(inspectedNode.rect.y)}`}
+                        </p>
+                    )}
+                    {slowElements.length > 0 && (
+                        <div className="mt-3 text-sm text-amber-200">
+                            <span className="font-semibold">Slow element{slowElements.length > 1 ? "s" : ""}:</span>{" "}
+                            {slowElements.map((element) => element.selector || element.name).join(", ")}
+                        </div>
+                    )}
+                    {paintRects.length > 0 && (
+                        <p className="mt-2 text-xs text-slate-400">
+                            Paint invalidations: {paintRects.length}. Latest: {Math.round(paintRects.at(-1).width)} × {Math.round(paintRects.at(-1).height)} at {Math.round(paintRects.at(-1).x)}, {Math.round(paintRects.at(-1).y)}.
+                        </p>
+                    )}
+                </section>
 
 
             {/* ================================= */}

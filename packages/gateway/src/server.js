@@ -65,10 +65,16 @@ async function start() {
                 // --------------------------------
 
                 io.emit(
-                    "PERFORMANCE_EVENT",
+                    data.eventType.startsWith("DOM_")
+                        ? "DOM_EVENT"
+                        : "PERFORMANCE_EVENT",
                     data
                 );
 
+
+                if (data.eventType.startsWith("DOM_")) {
+                    return;
+                }
 
                 // --------------------------------
                 // Forward performance event to AI

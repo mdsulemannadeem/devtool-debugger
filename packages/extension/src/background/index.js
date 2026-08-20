@@ -216,6 +216,15 @@ async function attachDebugger(tabId) {
 
     console.log("Runtime domain enabled");
 
+    await chrome.debugger.sendCommand({ tabId }, "DOM.enable");
+    await chrome.debugger.sendCommand({ tabId }, "Overlay.enable");
+    await chrome.debugger.sendCommand(
+      { tabId },
+      "Overlay.setShowPaintRects",
+      { result: true },
+    );
+    console.log("DOM and Overlay domains enabled; paint flashing is on");
+
     // ------------------------------------
     // Tell capture service
     // ------------------------------------
@@ -230,126 +239,27 @@ async function attachDebugger(tabId) {
     if (error.message && error.message.toLowerCase().includes("attached")) {
       console.warn("Debugger is already attached to this tab.");
 
-      attachedTabId = tabId;
-
-      try {
-        await chrome.debugger.sendCommand(
-          {
-            tabId: tabId,
-          },
-          "Network.enable",
-        );
-
-        console.log("Network domain enabled on existing debugger session");
-
-        await chrome.debugger.sendCommand(
-          {
-            tabId,
-          },
-          "Page.enable",
-        );
-
-        await chrome.debugger.sendCommand(
-          {
-            tabId,
-          },
-          "Page.addScriptToEvaluateOnNewDocument",
-          {
-            source: `
-              (() => {
-                window.__DEVTOOLS_PERF_METRICS__ = {
-                  lcp: null,
-                  inp: null,
-                  cls: 0
-                };
-
-                new PerformanceObserver((list) => {
-                  const entries = list.getEntries();
-                  const last = entries[entries.length - 1];
-
-                  if (last) {
-                    window.__DEVTOOLS_PERF_METRICS__.lcp = last.startTime;
-                  }
-                }).observe({
-                  type: "largest-contentful-paint",
-                  buffered: true
-                });
-
-                new PerformanceObserver((list) => {
-                  for (const entry of list.getEntries()) {
-                    if (!entry.hadRecentInput) {
-                      window.__DEVTOOLS_PERF_METRICS__.cls += entry.value;
-                    }
-                  }
-                }).observe({
-                  type: "layout-shift",
-                  buffered: true
-                });
-
-                new PerformanceObserver((list) => {
-                  for (const entry of list.getEntries()) {
-                    if (entry.interactionId) {
-                      window.__DEVTOOLS_PERF_METRICS__.inp = Math.max(
-                        window.__DEVTOOLS_PERF_METRICS__.inp || 0,
-                        entry.duration
-                      );
-                    }
-                  }
-                }).observe({
-                  type: "event",
-                  durationThreshold: 16,
-                  buffered: true
-                });
-              })();
-            `,
-          },
-        );
-
-        console.log("Performance observer registered for new documents");
-
-        await chrome.debugger.sendCommand(
-          {
-            tabId: tabId,
-          },
-          "Performance.enable",
-        );
-
-        console.log("Performance domain enabled");
-
-        await injectPerformanceObserver(tabId);
-
-        if (performanceTimer) {
-          clearInterval(performanceTimer);
-        }
-
-        performanceTimer = setInterval(() => {
-          collectPerformanceMetrics(tabId);
-        }, 3000);
-
-        await chrome.debugger.sendCommand(
-          {
-            tabId: tabId,
-          },
-          "Log.enable",
-        );
-
-        console.log("Log domain enabled on existing debugger session");
-
-        await chrome.debugger.sendCommand(
-          {
-            tabId: tabId,
-          },
-          "Runtime.enable",
-        );
-
-        console.log("Runtime domain enabled on existing debugger session");
-      } catch (existingDebuggerError) {
-        console.error(
-          "Could not enable debugger domains:",
-          existingDebuggerError.message,
-        );
-      }
+      // CDP only permits one debugger client.  Do not pretend that this
+      // extension owns the other client's session or send commands to it.
+      sendToCaptureService({
+        type: "DOM_DEBUGGER_ERROR",
+        tabId,
+        code: "ALREADY_ATTACHED",
+        message: "Another DevTools instance is attached to this tab. Close it and retry.",
+      });
+      return;
     }
+
+    if (attachedTabId === tabId) {
+      await chrome.debugger.detach({ tabId }).catch(() => undefined);
+      attachedTabId = null;
+    }
+    sendToCaptureService({
+      type: "DOM_DEBUGGER_ERROR",
+      tabId,
+      code: "ATTACH_FAILED",
+      message: error.message || "Could not initialise the debugger.",
+    });
   }
 }
 
@@ -376,6 +286,51 @@ async function injectPerformanceObserver(tabId) {
                                 cls: 0
                             };
 
+                            window.__DEVTOOLS_SLOW_ELEMENTS__ = [];
+                            window.__DEVTOOLS_PAINT_RECTS__ = [];
+
+                            const selectorFor = (element) => {
+                                if (!element || !element.tagName) return "";
+                                if (element.id) return "#" + CSS.escape(element.id);
+                                const classes = [...element.classList].slice(0, 2)
+                                    .map((name) => "." + CSS.escape(name)).join("");
+                                return element.tagName.toLowerCase() + classes;
+                            };
+
+                            const recordRect = (element, reason, duration = null) => {
+                                if (!element || !element.getBoundingClientRect) return;
+                                const box = element.getBoundingClientRect();
+                                if (box.width <= 0 || box.height <= 0) return;
+                                const item = {
+                                    selector: selectorFor(element),
+                                    name: element.tagName.toLowerCase(),
+                                    reason,
+                                    duration,
+                                    rect: { x: box.x, y: box.y, width: box.width, height: box.height }
+                                };
+                                window.__DEVTOOLS_PAINT_RECTS__.push(item.rect);
+                                if (window.__DEVTOOLS_PAINT_RECTS__.length > 100) {
+                                    window.__DEVTOOLS_PAINT_RECTS__.shift();
+                                }
+                                if (reason === "largest-contentful-paint") {
+                                    window.__DEVTOOLS_SLOW_ELEMENTS__ = [item];
+                                }
+                            };
+
+                            new MutationObserver((records) => {
+                                records.forEach((record) => recordRect(
+                                    record.target.nodeType === Node.ELEMENT_NODE
+                                        ? record.target
+                                        : record.target.parentElement,
+                                    "paint-invalidation"
+                                ));
+                            }).observe(document, {
+                                attributes: true,
+                                childList: true,
+                                characterData: true,
+                                subtree: true
+                            });
+
                             // -------------------------
                             // LCP
                             // -------------------------
@@ -395,6 +350,8 @@ async function injectPerformanceObserver(tabId) {
 
                                         window.__DEVTOOLS_PERF_METRICS__.lcp =
                                             last.startTime;
+
+                                        recordRect(last.element, "largest-contentful-paint", last.startTime);
 
                                     }
                                 }
@@ -531,6 +488,8 @@ async function collectPerformanceMetrics(tabId) {
         const metrics =
             JSON.parse(raw);
 
+        await collectDomTelemetry(tabId);
+
         const snapshot = JSON.stringify(metrics);
 
         if (snapshot === lastPerformanceSnapshot) {
@@ -578,6 +537,97 @@ async function collectPerformanceMetrics(tabId) {
         );
     }
 }
+
+function rectFromBoxModel(model) {
+    const quad = model?.border || model?.content;
+    if (!Array.isArray(quad) || quad.length < 8) return null;
+    const xs = [quad[0], quad[2], quad[4], quad[6]];
+    const ys = [quad[1], quad[3], quad[5], quad[7]];
+    const x = Math.min(...xs);
+    const y = Math.min(...ys);
+    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
+async function collectDomTelemetry(tabId) {
+    try {
+        const result = await chrome.debugger.sendCommand(
+            { tabId },
+            "Runtime.evaluate",
+            {
+                expression: `JSON.stringify({
+                    elements: window.__DEVTOOLS_SLOW_ELEMENTS__ || [],
+                    rects: (window.__DEVTOOLS_PAINT_RECTS__ || []).splice(0)
+                })`,
+                returnByValue: true
+            }
+        );
+        const telemetry = JSON.parse(result.result?.value || "{}");
+
+        if (telemetry.rects?.length) {
+            sendToCaptureService({
+                type: "DOM_PAINT_RECTS", tabId, timestamp: Date.now(), rects: telemetry.rects
+            });
+        }
+        if (!telemetry.elements?.length) return;
+
+        const documentResult = await chrome.debugger.sendCommand({ tabId }, "DOM.getDocument", { depth: 0 });
+        const rootNodeId = documentResult.root.nodeId;
+        const elements = [];
+        for (const candidate of telemetry.elements) {
+            if (!candidate.selector) continue;
+            const match = await chrome.debugger.sendCommand(
+                { tabId }, "DOM.querySelector", { nodeId: rootNodeId, selector: candidate.selector }
+            );
+            if (!match.nodeId) continue;
+            const [description, box] = await Promise.all([
+                chrome.debugger.sendCommand({ tabId }, "DOM.describeNode", { nodeId: match.nodeId }),
+                chrome.debugger.sendCommand({ tabId }, "DOM.getBoxModel", { nodeId: match.nodeId })
+            ]);
+            const element = {
+                ...candidate,
+                nodeId: match.nodeId,
+                backendNodeId: description.node.backendNodeId,
+                rect: rectFromBoxModel(box.model) || candidate.rect
+            };
+            elements.push(element);
+        }
+        if (!elements.length) return;
+
+        await chrome.debugger.sendCommand(
+            { tabId }, "Overlay.highlightNode", {
+                backendNodeId: elements[0].backendNodeId,
+                highlightConfig: {
+                    showInfo: true,
+                    contentColor: { r: 239, g: 68, b: 68, a: 0.28 },
+                    borderColor: { r: 250, g: 204, b: 21, a: 0.85 }
+                }
+            }
+        );
+        sendToCaptureService({ type: "DOM_SLOW_ELEMENTS", tabId, timestamp: Date.now(), elements });
+    } catch (error) {
+        console.warn("DOM telemetry collection failed:", error.message);
+    }
+}
+
+async function beginInspectMode(tabId) {
+    if (tabId !== attachedTabId) throw new Error("Debugger is not attached to the inspected tab");
+    await chrome.debugger.sendCommand({ tabId }, "Overlay.setInspectMode", {
+        mode: "searchForNode",
+        highlightConfig: {
+            showInfo: true,
+            contentColor: { r: 59, g: 130, b: 246, a: 0.25 },
+            borderColor: { r: 96, g: 165, b: 250, a: 0.9 }
+        }
+    });
+}
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type !== "START_DOM_INSPECT") return;
+    beginInspectMode(message.tabId)
+        .then(() => sendResponse({ ok: true }))
+        .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+});
 // ------------------------------------
 // Extension action click
 // ------------------------------------
@@ -606,6 +656,40 @@ chrome.action.onClicked.addListener(async (tab) => {
 
 chrome.debugger.onEvent.addListener(async (source, method, params) => {
   if (source.tabId !== attachedTabId) {
+    return;
+  }
+
+  if (method === "Overlay.inspectNodeRequested") {
+    try {
+      const [description, box] = await Promise.all([
+        chrome.debugger.sendCommand(
+          { tabId: source.tabId },
+          "DOM.describeNode",
+          { backendNodeId: params.backendNodeId },
+        ),
+        chrome.debugger.sendCommand(
+          { tabId: source.tabId },
+          "DOM.getBoxModel",
+          { backendNodeId: params.backendNodeId },
+        ),
+      ]);
+      const node = description.node;
+      sendToCaptureService({
+        type: "DOM_INSPECTED",
+        tabId: source.tabId,
+        timestamp: Date.now(),
+        node: {
+          nodeId: node.nodeId,
+          backendNodeId: params.backendNodeId,
+          nodeName: node.nodeName,
+          localName: node.localName,
+          selector: node.nodeName.toLowerCase(),
+          rect: rectFromBoxModel(box.model),
+        },
+      });
+    } catch (error) {
+      console.warn("Could not inspect selected node:", error.message);
+    }
     return;
   }
 

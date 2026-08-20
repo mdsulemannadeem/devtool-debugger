@@ -8,6 +8,8 @@ const {
 } = require("./queue");
 const { normalizePerformanceEvent } = require("./performance");
 const { groupErrorEvent } = require("./error-dedupe");
+const { normalizeSlowElements } = require("./dom/slow-elements");
+const { normalizeInspectedNode } = require("./dom/inspector");
 
 const server = http.createServer();
 const errorState = new Map();
@@ -88,6 +90,61 @@ io.on("connection", (socket) => {
             correlationId: `${normalized.tabId}-${normalized.timestamp}`,
             timestamp: Date.now(),
             data: normalized
+        });
+    });
+
+    socket.on("DOM_SLOW_ELEMENTS", (data) => {
+        const normalized = {
+            type: "DOM_SLOW_ELEMENTS",
+            tabId: data.tabId,
+            url: data.url || "current-page",
+            timestamp: data.timestamp || Date.now(),
+            elements: normalizeSlowElements(data)
+        };
+
+        publishPerformanceEvent({
+            eventType: normalized.type,
+            correlationId: `${normalized.tabId}-${normalized.timestamp}`,
+            timestamp: normalized.timestamp,
+            data: normalized
+        });
+    });
+
+    socket.on("DOM_PAINT_RECTS", (data) => {
+        publishPerformanceEvent({
+            eventType: "DOM_PAINT_RECTS",
+            correlationId: `${data.tabId}-${data.timestamp || Date.now()}`,
+            timestamp: data.timestamp || Date.now(),
+            data: {
+                type: "DOM_PAINT_RECTS",
+                tabId: data.tabId,
+                timestamp: data.timestamp || Date.now(),
+                rects: (data.rects || []).slice(0, 100)
+            }
+        });
+    });
+
+    socket.on("DOM_INSPECTED", (data) => {
+        const normalized = {
+            type: "DOM_INSPECTED",
+            tabId: data.tabId,
+            timestamp: data.timestamp || Date.now(),
+            node: normalizeInspectedNode(data.node)
+        };
+        publishPerformanceEvent({
+            eventType: normalized.type,
+            correlationId: `${normalized.tabId}-${normalized.timestamp}`,
+            timestamp: normalized.timestamp,
+            data: normalized
+        });
+    });
+
+    socket.on("DOM_DEBUGGER_ERROR", (data) => {
+        publishPerformanceEvent({
+            eventType: "DOM_DEBUGGER_ERROR",
+            correlationId: `${data.tabId || "unknown"}-${Date.now()}`,
+            timestamp: Date.now(),
+            data
         });
     });
 
