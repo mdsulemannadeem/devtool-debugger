@@ -125,6 +125,14 @@ async function start() {
             }
         );
 
+        await startConsumer(
+            "storage-events",
+
+            (data) => {
+                io.emit("STORAGE_EVENT", data);
+            }
+        );
+
 
         // --------------------------------
         // AI results consumer

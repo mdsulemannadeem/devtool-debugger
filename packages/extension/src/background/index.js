@@ -6,7 +6,49 @@ const requestStore = new Map();
 let attachedTabId = null;
 let socket = null;
 let performanceTimer = null;
+let storageTimer = null;
 let lastPerformanceSnapshot = null;
+
+// This executes in the inspected page. Same-document storage writes do not
+// dispatch the browser `storage` event, so a compact queue is drained by CDP.
+const STORAGE_OBSERVER_SOURCE = `
+(() => {
+  const queue = window.__DEVTOOLS_STORAGE_EVENTS__ || (window.__DEVTOOLS_STORAGE_EVENTS__ = []);
+  const emit = (event) => queue.push({ ...event, timestamp: Date.now() });
+  const entriesFor = (storage) => {
+    const entries = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key !== null) entries.push({ key, value: storage.getItem(key) });
+    }
+    return entries;
+  };
+  const areaFor = (storage) => {
+    try { return storage === window.localStorage ? "localStorage" : "sessionStorage"; }
+    catch (_) { return "sessionStorage"; }
+  };
+  if (!window.__DEVTOOLS_STORAGE_OBSERVER_INSTALLED__) {
+    window.__DEVTOOLS_STORAGE_OBSERVER_INSTALLED__ = true;
+    ["setItem", "removeItem", "clear"].forEach((method) => {
+      const nativeMethod = Storage.prototype[method];
+      Storage.prototype[method] = function (...args) {
+        const storageArea = areaFor(this);
+        const key = method === "clear" ? null : String(args[0]);
+        const oldValue = key === null ? null : this.getItem(key);
+        const result = nativeMethod.apply(this, args);
+        if (method === "setItem") emit({ operation: "set", storageArea, key, oldValue, value: String(args[1]) });
+        if (method === "removeItem") emit({ operation: "remove", storageArea, key, oldValue, value: null });
+        if (method === "clear") emit({ operation: "clear", storageArea, key: null, oldValue: null, value: null });
+        return result;
+      };
+    });
+  }
+  try { emit({ operation: "snapshot", storageArea: "localStorage", entries: entriesFor(window.localStorage) }); } catch (_) {}
+  try { emit({ operation: "snapshot", storageArea: "sessionStorage", entries: entriesFor(window.sessionStorage) }); } catch (_) {}
+  window.__DEVTOOLS_STORAGE_DRAIN__ = () => queue.splice(0);
+  return "Storage observer installed";
+})()
+`;
 
 // ------------------------------------
 // Connect to capture service
@@ -167,6 +209,12 @@ async function attachDebugger(tabId) {
 
     console.log("Performance observer registered for new documents");
 
+    await chrome.debugger.sendCommand(
+      { tabId },
+      "Page.addScriptToEvaluateOnNewDocument",
+      { source: STORAGE_OBSERVER_SOURCE },
+    );
+
     // ------------------------------------
     // Enable Performance domain
     // ------------------------------------
@@ -215,6 +263,13 @@ async function attachDebugger(tabId) {
     );
 
     console.log("Runtime domain enabled");
+
+    await installStorageObserver(tabId);
+
+    if (storageTimer) clearInterval(storageTimer);
+    storageTimer = setInterval(() => {
+      collectStorageChanges(tabId);
+    }, 750);
 
     await chrome.debugger.sendCommand({ tabId }, "DOM.enable");
     await chrome.debugger.sendCommand({ tabId }, "Overlay.enable");
@@ -548,6 +603,58 @@ function rectFromBoxModel(model) {
     return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
+async function installStorageObserver(tabId) {
+  try {
+    await chrome.debugger.sendCommand(
+      { tabId },
+      "Runtime.evaluate",
+      { expression: STORAGE_OBSERVER_SOURCE, returnByValue: true },
+    );
+    await collectStorageChanges(tabId);
+  } catch (error) {
+    console.warn("Storage observer injection failed:", error.message);
+  }
+}
+
+async function collectStorageChanges(tabId) {
+  try {
+    const result = await chrome.debugger.sendCommand(
+      { tabId },
+      "Runtime.evaluate",
+      { expression: "JSON.stringify(window.__DEVTOOLS_STORAGE_DRAIN__ ? window.__DEVTOOLS_STORAGE_DRAIN__() : [])", returnByValue: true },
+    );
+    const changes = JSON.parse(result.result?.value || "[]");
+    for (const change of changes) {
+      sendToCaptureService({ type: "STORAGE_EVENT", tabId, ...change });
+    }
+  } catch (error) {
+    console.warn("Storage collection failed:", error.message);
+  }
+}
+
+function storageExpression({ storageArea, previousKey, key, value, remove = false }) {
+  if (storageArea !== "localStorage" && storageArea !== "sessionStorage") {
+    throw new Error("Unknown storage area");
+  }
+  const area = JSON.stringify(storageArea);
+  const oldKey = JSON.stringify(previousKey);
+  const nextKey = JSON.stringify(key);
+  const nextValue = JSON.stringify(value);
+  return remove
+    ? `window[${area}].removeItem(${nextKey})`
+    : `(() => { const storage = window[${area}]; if (${oldKey} !== null && ${oldKey} !== ${nextKey}) storage.removeItem(${oldKey}); storage.setItem(${nextKey}, ${nextValue}); })()`;
+}
+
+async function editStorage(tabId, payload, remove = false) {
+  if (tabId !== attachedTabId) throw new Error("Debugger is not attached to the inspected tab");
+  await chrome.debugger.sendCommand(
+    { tabId },
+    "Runtime.evaluate",
+    { expression: storageExpression({ ...payload, remove }), returnByValue: true },
+  );
+  await collectStorageChanges(tabId);
+}
+
 async function collectDomTelemetry(tabId) {
     try {
         const result = await chrome.debugger.sendCommand(
@@ -622,11 +729,24 @@ async function beginInspectMode(tabId) {
 }
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message?.type !== "START_DOM_INSPECT") return;
-    beginInspectMode(message.tabId)
+    if (message?.type === "START_DOM_INSPECT") {
+      beginInspectMode(message.tabId)
         .then(() => sendResponse({ ok: true }))
         .catch((error) => sendResponse({ ok: false, error: error.message }));
-    return true;
+      return true;
+    }
+    if (message?.type === "UPDATE_STORAGE") {
+      editStorage(message.tabId, message)
+        .then(() => sendResponse({ ok: true }))
+        .catch((error) => sendResponse({ ok: false, error: error.message }));
+      return true;
+    }
+    if (message?.type === "DELETE_STORAGE") {
+      editStorage(message.tabId, message, true)
+        .then(() => sendResponse({ ok: true }))
+        .catch((error) => sendResponse({ ok: false, error: error.message }));
+      return true;
+    }
 });
 // ------------------------------------
 // Extension action click
@@ -932,6 +1052,11 @@ chrome.debugger.onDetach.addListener((source, reason) => {
     );
 
     performanceTimer = null;
+  }
+
+  if (storageTimer) {
+    clearInterval(storageTimer);
+    storageTimer = null;
   }
 
   lastPerformanceSnapshot = null;

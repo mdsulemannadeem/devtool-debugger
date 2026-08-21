@@ -4,7 +4,8 @@ const {
     connectQueue,
     publishNetworkEvent,
     publishErrorEvent,
-    publishPerformanceEvent
+    publishPerformanceEvent,
+    publishStorageEvent
 } = require("./queue");
 const { normalizePerformanceEvent } = require("./performance");
 const { groupErrorEvent } = require("./error-dedupe");
@@ -146,6 +147,25 @@ io.on("connection", (socket) => {
             timestamp: Date.now(),
             data
         });
+    });
+
+    socket.on("STORAGE_EVENT", (data) => {
+        const normalized = {
+            eventType: "STORAGE_EVENT",
+            correlationId: `${data.tabId}-${data.storageArea}-${data.timestamp || Date.now()}`,
+            timestamp: data.timestamp || Date.now(),
+            data: {
+                tabId: data.tabId,
+                storageArea: data.storageArea,
+                operation: data.operation,
+                key: data.key ?? null,
+                oldValue: data.oldValue ?? null,
+                value: data.value ?? null,
+                entries: Array.isArray(data.entries) ? data.entries : []
+            }
+        };
+
+        publishStorageEvent(normalized);
     });
 
 

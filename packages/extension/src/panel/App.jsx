@@ -5,6 +5,7 @@ import RequestTable from "./components/RequestTable";
 import ErrorExplanation from "./components/ErrorExplanation";
 import SuggestedFixCard from "./components/SuggestedFixCard";
 import PerformanceReport from "./components/PerformanceReport";
+import StorageGrid from "./components/StorageGrid";
 
 function App() {
 
@@ -40,6 +41,7 @@ function App() {
     const [paintRects, setPaintRects] = useState([]);
     const [inspectedNode, setInspectedNode] = useState(null);
     const [inspectError, setInspectError] = useState("");
+    const [storage, setStorage] = useState({ localStorage: [], sessionStorage: [] });
 
 
     // ====================================
@@ -305,6 +307,28 @@ function App() {
             }
         });
 
+        socket.on("STORAGE_EVENT", (event) => {
+            const data = event.data || event;
+            const area = data.storageArea;
+            if (area !== "localStorage" && area !== "sessionStorage") return;
+            setStorage((current) => {
+                const entries = current[area] || [];
+                if (data.operation === "snapshot") {
+                    return { ...current, [area]: data.entries || [] };
+                }
+                if (data.operation === "clear") return { ...current, [area]: [] };
+                if (data.operation === "remove") {
+                    return { ...current, [area]: entries.filter((entry) => entry.key !== data.key) };
+                }
+                if (data.operation === "set") {
+                    const exists = entries.some((entry) => entry.key === data.key);
+                    const next = entries.map((entry) => entry.key === data.key ? { key: data.key, value: data.value } : entry);
+                    return { ...current, [area]: exists ? next : [...next, { key: data.key, value: data.value }] };
+                }
+                return current;
+            });
+        });
+
 
         // ====================================
         // AI PERFORMANCE REPORT
@@ -372,6 +396,24 @@ function App() {
                 }
             }
         );
+    }
+
+    function updateStorage({ storageArea, previousKey, key, value }) {
+        if (!chrome?.runtime?.sendMessage || !chrome?.devtools?.inspectedWindow) return;
+        chrome.runtime.sendMessage({ type: "UPDATE_STORAGE", tabId: chrome.devtools.inspectedWindow.tabId, storageArea, previousKey, key, value }, (response) => {
+            if (chrome.runtime.lastError || !response?.ok) {
+                setInspectError(response?.error || chrome.runtime.lastError?.message || "Could not update storage.");
+            }
+        });
+    }
+
+    function deleteStorage(storageArea, key) {
+        if (!chrome?.runtime?.sendMessage || !chrome?.devtools?.inspectedWindow) return;
+        chrome.runtime.sendMessage({ type: "DELETE_STORAGE", tabId: chrome.devtools.inspectedWindow.tabId, storageArea, key }, (response) => {
+            if (chrome.runtime.lastError || !response?.ok) {
+                setInspectError(response?.error || chrome.runtime.lastError?.message || "Could not delete storage entry.");
+            }
+        });
     }
 
 
@@ -587,27 +629,30 @@ function App() {
 
     return (
 
-        <div className="h-screen bg-slate-950 text-white">
+        <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-slate-950 text-white">
 
             {/* ================================= */}
             {/* HEADER */}
             {/* ================================= */}
 
-            <div
+                <div
                 className="
                     flex
                     items-center
                     justify-between
                     border-b
-                    border-slate-700
+                    border-slate-700/80
+                    bg-slate-950/70
+                    backdrop-blur
                     px-4
                     py-3
                 "
-            >
+                >
 
-                <h1 className="text-xl font-bold">
-                    DevTools Debugger
-                </h1>
+                <div>
+                    <h1 className="text-xl font-bold tracking-tight">DevTools Debugger</h1>
+                    <p className="mt-0.5 text-xs text-slate-500">Inspect, edit, and diagnose in one place</p>
+                </div>
 
 
                 {connected ? (
@@ -624,6 +669,10 @@ function App() {
 
                 )}
 
+                </div>
+
+                <div className="p-4 pb-0">
+                    <StorageGrid storage={storage} onUpdate={updateStorage} onDelete={deleteStorage} />
                 </div>
 
                 <section className="mb-4 rounded-lg border border-slate-700 bg-slate-900 p-4">
