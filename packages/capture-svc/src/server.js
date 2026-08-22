@@ -5,12 +5,14 @@ const {
     publishNetworkEvent,
     publishErrorEvent,
     publishPerformanceEvent,
-    publishStorageEvent
+    publishStorageEvent,
+    publishCookieEvent
 } = require("./queue");
 const { normalizePerformanceEvent } = require("./performance");
 const { groupErrorEvent } = require("./error-dedupe");
 const { normalizeSlowElements } = require("./dom/slow-elements");
 const { normalizeInspectedNode } = require("./dom/inspector");
+const { normalizeCookieSnapshot } = require("./cookies");
 
 const server = http.createServer();
 const errorState = new Map();
@@ -166,6 +168,16 @@ io.on("connection", (socket) => {
         };
 
         publishStorageEvent(normalized);
+    });
+
+    socket.on("COOKIE_SNAPSHOT", (data) => {
+        const normalized = normalizeCookieSnapshot(data);
+        publishCookieEvent({
+            eventType: "COOKIE_SNAPSHOT",
+            correlationId: `${normalized.tabId}-${normalized.timestamp}`,
+            timestamp: normalized.timestamp,
+            data: normalized
+        });
     });
 
 

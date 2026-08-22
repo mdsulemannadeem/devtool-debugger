@@ -7,6 +7,7 @@ let attachedTabId = null;
 let socket = null;
 let performanceTimer = null;
 let storageTimer = null;
+let cookieTimer = null;
 let lastPerformanceSnapshot = null;
 
 // This executes in the inspected page. Same-document storage writes do not
@@ -270,6 +271,10 @@ async function attachDebugger(tabId) {
     storageTimer = setInterval(() => {
       collectStorageChanges(tabId);
     }, 750);
+
+    await collectCookies(tabId);
+    if (cookieTimer) clearInterval(cookieTimer);
+    cookieTimer = setInterval(() => collectCookies(tabId), 5000);
 
     await chrome.debugger.sendCommand({ tabId }, "DOM.enable");
     await chrome.debugger.sendCommand({ tabId }, "Overlay.enable");
@@ -603,6 +608,32 @@ function rectFromBoxModel(model) {
     return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
+async function collectCookies(tabId, { throwOnError = false } = {}) {
+  try {
+    const location = await chrome.debugger.sendCommand(
+      { tabId },
+      "Runtime.evaluate",
+      { expression: "location.href", returnByValue: true },
+    );
+    const url = location.result?.value;
+    const result = await chrome.debugger.sendCommand(
+      { tabId },
+      "Network.getCookies",
+      url ? { urls: [url] } : {},
+    );
+    sendToCaptureService({
+      type: "COOKIE_SNAPSHOT",
+      tabId,
+      url,
+      timestamp: Date.now(),
+      cookies: result.cookies || []
+    });
+  } catch (error) {
+    console.warn("Cookie collection failed:", error.message);
+    if (throwOnError) throw error;
+  }
+}
+
 async function installStorageObserver(tabId) {
   try {
     await chrome.debugger.sendCommand(
@@ -743,6 +774,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
     if (message?.type === "DELETE_STORAGE") {
       editStorage(message.tabId, message, true)
+        .then(() => sendResponse({ ok: true }))
+        .catch((error) => sendResponse({ ok: false, error: error.message }));
+      return true;
+    }
+    if (message?.type === "REFRESH_COOKIES") {
+      if (message.tabId !== attachedTabId) {
+        sendResponse({ ok: false, error: "Debugger is not attached to the inspected tab" });
+        return;
+      }
+      collectCookies(message.tabId, { throwOnError: true })
         .then(() => sendResponse({ ok: true }))
         .catch((error) => sendResponse({ ok: false, error: error.message }));
       return true;
@@ -1057,6 +1098,11 @@ chrome.debugger.onDetach.addListener((source, reason) => {
   if (storageTimer) {
     clearInterval(storageTimer);
     storageTimer = null;
+  }
+
+  if (cookieTimer) {
+    clearInterval(cookieTimer);
+    cookieTimer = null;
   }
 
   lastPerformanceSnapshot = null;

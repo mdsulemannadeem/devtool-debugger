@@ -6,6 +6,7 @@ import ErrorExplanation from "./components/ErrorExplanation";
 import SuggestedFixCard from "./components/SuggestedFixCard";
 import PerformanceReport from "./components/PerformanceReport";
 import StorageGrid from "./components/StorageGrid";
+import CookieInspector from "./components/CookieInspector";
 
 function App() {
 
@@ -42,6 +43,9 @@ function App() {
     const [inspectedNode, setInspectedNode] = useState(null);
     const [inspectError, setInspectError] = useState("");
     const [storage, setStorage] = useState({ localStorage: [], sessionStorage: [] });
+    const [cookies, setCookies] = useState([]);
+    const [refreshingCookies, setRefreshingCookies] = useState(false);
+    const [cookieRefreshError, setCookieRefreshError] = useState("");
 
 
     // ====================================
@@ -329,6 +333,11 @@ function App() {
             });
         });
 
+        socket.on("COOKIE_SNAPSHOT", (event) => {
+            setCookies(event.data?.cookies || event.cookies || []);
+            setRefreshingCookies(false);
+        });
+
 
         // ====================================
         // AI PERFORMANCE REPORT
@@ -412,6 +421,18 @@ function App() {
         chrome.runtime.sendMessage({ type: "DELETE_STORAGE", tabId: chrome.devtools.inspectedWindow.tabId, storageArea, key }, (response) => {
             if (chrome.runtime.lastError || !response?.ok) {
                 setInspectError(response?.error || chrome.runtime.lastError?.message || "Could not delete storage entry.");
+            }
+        });
+    }
+
+    function refreshCookies() {
+        if (!chrome?.runtime?.sendMessage || !chrome?.devtools?.inspectedWindow) return;
+        setRefreshingCookies(true);
+        setCookieRefreshError("");
+        chrome.runtime.sendMessage({ type: "REFRESH_COOKIES", tabId: chrome.devtools.inspectedWindow.tabId }, (response) => {
+            if (chrome.runtime.lastError || !response?.ok) {
+                setCookieRefreshError(response?.error || chrome.runtime.lastError?.message || "Could not refresh cookies.");
+                setRefreshingCookies(false);
             }
         });
     }
@@ -673,6 +694,7 @@ function App() {
 
                 <div className="p-4 pb-0">
                     <StorageGrid storage={storage} onUpdate={updateStorage} onDelete={deleteStorage} />
+                    <CookieInspector cookies={cookies} onRefresh={refreshCookies} refreshing={refreshingCookies} refreshError={cookieRefreshError} />
                 </div>
 
                 <section className="mb-4 rounded-lg border border-slate-700 bg-slate-900 p-4">

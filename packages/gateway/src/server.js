@@ -133,6 +133,14 @@ async function start() {
             }
         );
 
+        await startConsumer(
+            "cookie-events",
+
+            (data) => {
+                io.emit("COOKIE_SNAPSHOT", data);
+            }
+        );
+
 
         // --------------------------------
         // AI results consumer

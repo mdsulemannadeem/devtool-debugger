@@ -7,6 +7,7 @@ const NETWORK_QUEUE_NAME = "network-events";
 const ERROR_QUEUE_NAME = "error-events";
 const PERF_QUEUE_NAME = "perf-events";
 const STORAGE_QUEUE_NAME = "storage-events";
+const COOKIE_QUEUE_NAME = "cookie-events";
 
 let channel = null;
 
@@ -31,6 +32,7 @@ async function connectQueue() {
     await channel.assertQueue(STORAGE_QUEUE_NAME, {
         durable: true
     });
+    await channel.assertQueue(COOKIE_QUEUE_NAME, { durable: true });
 
     console.log(
         `RabbitMQ queues are ready: "${NETWORK_QUEUE_NAME}", "${ERROR_QUEUE_NAME}", "${PERF_QUEUE_NAME}"`
@@ -88,6 +90,10 @@ function publishStorageEvent(event) {
     return publishToQueue(STORAGE_QUEUE_NAME, event);
 }
 
+function publishCookieEvent(event) {
+    return publishToQueue(COOKIE_QUEUE_NAME, event);
+}
+
 module.exports = {
     connectQueue,
     publishNetworkEvent,
@@ -95,8 +101,10 @@ module.exports = {
     publishPerformanceEvent,
     publishPerfEvent,
     publishStorageEvent,
+    publishCookieEvent,
     NETWORK_QUEUE_NAME,
     ERROR_QUEUE_NAME,
     PERF_QUEUE_NAME,
-    STORAGE_QUEUE_NAME
+    STORAGE_QUEUE_NAME,
+    COOKIE_QUEUE_NAME
 };
