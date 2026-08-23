@@ -253,6 +253,19 @@ async function attachDebugger(tabId) {
     console.log("Log domain enabled");
 
     // ------------------------------------
+    // Enable Security domain
+    // ------------------------------------
+
+    await chrome.debugger.sendCommand(
+      {
+        tabId: tabId,
+      },
+      "Security.enable",
+    ).catch((err) => console.warn("Security.enable failed:", err.message));
+
+    console.log("Security domain enabled");
+
+    // ------------------------------------
     // Enable Runtime domain
     // ------------------------------------
 
@@ -994,6 +1007,65 @@ chrome.debugger.onEvent.addListener(async (source, method, params) => {
     console.log("ERROR:", errorEvent.message);
 
     sendToCaptureService(errorEvent);
+
+    // Also check for security-relevant console logs (CSP or Mixed Content)
+    const text = entry.text || "";
+    const isCSP = /Content Security Policy|CSP/i.test(text);
+    const isMixedContent = /mixed content/i.test(text);
+    if (isCSP || isMixedContent || entry.source === "security") {
+      const securityType = isCSP ? "CSP_VIOLATION" : (isMixedContent ? "MIXED_CONTENT" : "SECURITY_OTHER");
+      sendToCaptureService({
+        type: "SECURITY_EVENT",
+        tabId: source.tabId,
+        timestamp: Date.now(),
+        securityType: securityType,
+        message: text,
+        url: entry.url || "",
+        source: entry.source || "console",
+        level: entry.level || "warning"
+      });
+    }
+  }
+
+  // ====================================
+  // SECURITY STATE CHANGED
+  // ====================================
+  if (method === "Security.securityStateChanged") {
+    const explanations = params.explanations || [];
+    for (const exp of explanations) {
+      if (exp.mixedContentType && exp.mixedContentType !== "none") {
+        sendToCaptureService({
+          type: "SECURITY_EVENT",
+          tabId: source.tabId,
+          timestamp: Date.now(),
+          securityType: "MIXED_CONTENT",
+          message: `${exp.summary}: ${exp.description}`,
+          mixedContentType: exp.mixedContentType,
+          securityState: params.securityState
+        });
+      }
+    }
+  }
+
+  // ====================================
+  // VISIBLE SECURITY STATE CHANGED
+  // ====================================
+  if (method === "Security.visibleSecurityStateChanged") {
+    const state = params.visibleSecurityState || {};
+    const safetyExplanations = state.safetyExplanations || [];
+    for (const exp of safetyExplanations) {
+      if (exp.mixedContentType && exp.mixedContentType !== "none") {
+        sendToCaptureService({
+          type: "SECURITY_EVENT",
+          tabId: source.tabId,
+          timestamp: Date.now(),
+          securityType: "MIXED_CONTENT",
+          message: `${exp.summary}: ${exp.description}`,
+          mixedContentType: exp.mixedContentType,
+          securityState: state.securityState
+        });
+      }
+    }
   }
 
   // ====================================

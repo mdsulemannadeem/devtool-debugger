@@ -6,7 +6,8 @@ const {
     publishErrorEvent,
     publishPerformanceEvent,
     publishStorageEvent,
-    publishCookieEvent
+    publishCookieEvent,
+    publishSecurityEvent
 } = require("./queue");
 const { normalizePerformanceEvent } = require("./performance");
 const { groupErrorEvent } = require("./error-dedupe");
@@ -177,6 +178,16 @@ io.on("connection", (socket) => {
             correlationId: `${normalized.tabId}-${normalized.timestamp}`,
             timestamp: normalized.timestamp,
             data: normalized
+        });
+    });
+
+    socket.on("SECURITY_EVENT", (data) => {
+        console.log("Security event captured:", data);
+        publishSecurityEvent({
+            eventType: "SECURITY_EVENT",
+            correlationId: `${data.tabId}-${data.securityType}-${data.timestamp}`,
+            timestamp: data.timestamp,
+            data: data
         });
     });
 
