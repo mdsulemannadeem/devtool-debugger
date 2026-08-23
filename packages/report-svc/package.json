@@ -1,0 +1,14 @@
+{
+  "name": "@debugger/report-svc",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/server.js",
+  "scripts": {
+    "dev": "node src/server.js",
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.9"
+  },
+  "type": "commonjs"
+}

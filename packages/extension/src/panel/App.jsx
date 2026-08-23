@@ -7,6 +7,7 @@ import SuggestedFixCard from "./components/SuggestedFixCard";
 import PerformanceReport from "./components/PerformanceReport";
 import StorageGrid from "./components/StorageGrid";
 import CookieInspector from "./components/CookieInspector";
+import ReportExport from "./components/ReportExport";
 
 function App() {
 
@@ -695,6 +696,7 @@ function App() {
                 <div className="p-4 pb-0">
                     <StorageGrid storage={storage} onUpdate={updateStorage} onDelete={deleteStorage} />
                     <CookieInspector cookies={cookies} onRefresh={refreshCookies} refreshing={refreshingCookies} refreshError={cookieRefreshError} />
+                    <ReportExport />
                 </div>
 
                 <section className="mb-4 rounded-lg border border-slate-700 bg-slate-900 p-4">

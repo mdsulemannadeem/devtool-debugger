@@ -18,6 +18,10 @@ module.exports = {
         process.env.ERROR_QUEUE_NAME ||
         "error-events",
 
+    SECURITY_QUEUE_NAME:
+        process.env.SECURITY_QUEUE_NAME ||
+        "security-events",
+
     RESULT_QUEUE_NAME:
         process.env.RESULT_QUEUE_NAME ||
         "ai-results"

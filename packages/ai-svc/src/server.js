@@ -27,6 +27,16 @@ const {
 } = require("./mq/performance-consumer");
 
 
+const {
+    startSecurityConsumer
+} = require("./mq/security-consumer");
+
+
+const {
+    classifySecurityEvent
+} = require("./ai/security-classifier");
+
+
 // ====================================
 // START AI WORKER
 // ====================================
@@ -187,6 +197,81 @@ async function start() {
     // ====================================
 
     await startPerformanceConsumer();
+
+
+    // ====================================
+    // SECURITY EVENTS
+    // ====================================
+
+    await startSecurityConsumer(
+        async (securityEvent) => {
+
+            console.log(
+                "[ai-svc] Security event received:",
+                securityEvent.eventType,
+                securityEvent.correlationId
+            );
+
+            try {
+
+                const analysis =
+                    await classifySecurityEvent(
+                        securityEvent
+                    );
+
+                publishAIResult({
+
+                    eventType:
+                        "AI_SECURITY_SEVERITY_REPORT",
+
+                    correlationId:
+                        securityEvent.correlationId,
+
+                    timestamp:
+                        Date.now(),
+
+                    data: {
+
+                        originalSecurityEvent:
+                            securityEvent.data || securityEvent,
+
+                        classification:
+                            analysis.classification,
+
+                        badPatterns:
+                            analysis.badPatterns,
+
+                        report:
+                            analysis.report
+                    }
+                });
+
+                console.log(
+                    "[ai-svc] Security severity report published:",
+                    securityEvent.correlationId
+                );
+
+            } catch (error) {
+
+                publishAIResult({
+
+                    eventType:
+                        "AI_SECURITY_CLASSIFICATION_ERROR",
+
+                    correlationId:
+                        securityEvent.correlationId,
+
+                    error:
+                        error.message,
+
+                    timestamp:
+                        Date.now()
+                });
+
+                throw error;
+            }
+        }
+    );
 
 
     // ====================================

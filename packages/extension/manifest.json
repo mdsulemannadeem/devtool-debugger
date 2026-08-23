@@ -14,7 +14,8 @@
 
   "host_permissions": [
     "http://localhost:8082/*",
-    "http://localhost:8083/*"
+    "http://localhost:8083/*",
+    "http://localhost:8084/*"
   ],
 
   "background": {
