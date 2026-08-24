@@ -4,6 +4,13 @@
   "version": "1.0.0",
   "description": "AI-powered debugging assistant",
 
+  "icons": {
+    "16": "store-assets/icon-16.png",
+    "32": "store-assets/icon-32.png",
+    "48": "store-assets/icon-48.png",
+    "128": "store-assets/icon-128.png"
+  },
+
   "minimum_chrome_version": "116",
 
   "permissions": [

@@ -61,29 +61,49 @@ function connectToCaptureService() {
   }
 
   return new Promise((resolve, reject) => {
-    socket = io("http://localhost:8082", {
-      transports: ["websocket"],
-    });
+    let attempts = 0;
+    let lastError = null;
 
-    socket.on("connect", () => {
-      console.log("Connected to capture-svc:", socket.id);
-
-      socket.emit("EXTENSION_CONNECTED", {
-        message: "Extension connected successfully",
+    const attemptConnection = () => {
+      attempts += 1;
+      socket = io("http://localhost:8082", {
+        transports: ["websocket"],
+        reconnection: false,
+        timeout: 3000,
       });
 
-      resolve();
-    });
+      socket.once("connect", () => {
+        console.log("Connected to capture-svc:", socket.id);
 
-    socket.on("disconnect", (reason) => {
-      console.log("capture-svc disconnected:", reason);
-    });
+        socket.emit("EXTENSION_CONNECTED", {
+          message: "Extension connected successfully",
+        });
 
-    socket.on("connect_error", (error) => {
-      console.error("capture-svc connection error:", error.message);
+        resolve();
+      });
 
-      reject(error);
-    });
+      socket.once("connect_error", (error) => {
+        lastError = error;
+        console.error(
+          `capture-svc connection attempt ${attempts}/5 failed:`,
+          error.message
+        );
+        socket.disconnect();
+
+        if (attempts >= 5) {
+          reject(lastError);
+          return;
+        }
+
+        setTimeout(attemptConnection, 1000);
+      });
+
+      socket.on("disconnect", (reason) => {
+        console.log("capture-svc disconnected:", reason);
+      });
+    };
+
+    attemptConnection();
   });
 }
 

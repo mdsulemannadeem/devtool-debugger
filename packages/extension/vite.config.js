@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "path";
-import { copyFileSync, existsSync, mkdirSync, rmSync } from "fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from "fs";
 
 export default defineConfig({
     plugins: [
@@ -54,6 +54,19 @@ export default defineConfig({
                     resolve(__dirname, "manifest.json"),
                     resolve(dist, "manifest.json")
                 );
+
+                const storeAssets = resolve(
+                    __dirname,
+                    "store-assets"
+                );
+
+                if (existsSync(storeAssets)) {
+                    cpSync(
+                        storeAssets,
+                        resolve(dist, "store-assets"),
+                        { recursive: true }
+                    );
+                }
 
                 // Remove unnecessary src directory
                 const srcDirectory = resolve(
